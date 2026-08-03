@@ -5,8 +5,14 @@ rather than showing a broken image:
 
 | file | what it should show |
 |---|---|
-| `main.png` | The device view: artwork, battery rings for both buds and the case, the noise-control selector |
-| `settings.png` | The settings card, including the Spatial Audio toggle |
+| `main.png` | The whole window: artwork, three battery rings, the noise-control selector. This is the hero image. |
+| `battery.png` | Close-up of the three rings, ideally with one bud charging so the bolt is visible |
+| `noise.png` | The noise-control selector, cropped tight, with the glass thumb on one mode |
+| `spatial.png` | The settings card with the Spatial Audio toggle switched on |
+| `ear.png` | The device view with one bud out of the case, so the wear pill reads something other than "Both in ear" |
+
+Each slot on the page names its own filename while empty, so it is obvious
+which is which when you look at the site.
 
 Capture them from a real session. The device artwork is state-driven — case
 open, one bud out, both worn are all different images — so a mock-up would
