@@ -4,3 +4,6 @@ __pycache__/
 *.pyc
 ui/dev-screenshots/
 *.deb
+
+# Local editor/agent settings: machine-specific paths, not project config.
+.claude/
