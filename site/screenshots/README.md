@@ -1,8 +1,7 @@
 # Screenshots for the landing page
 
-Save the images with exactly these names in this directory. Each empty slot on
-the page prints its own filename, so it is obvious which is missing when you
-look at the rendered site.
+All five are in place. Replace any of them in-place to update the site; an
+empty slot prints its own filename on the page, so a missing one is obvious.
 
 | file | which screenshot |
 |---|---|
@@ -14,19 +13,6 @@ look at the rendered site.
 
 PNG, and keep the window shadow — the page adds a border and its own shadow, so
 shots cropped tight to the window edge look best.
-
-## After adding `main.png`
-
-Add an `og:image` to `site/index.html` so shared links render a picture rather
-than a text-only card:
-
-```html
-<meta property="og:image" content="https://alexali29.github.io/auricle/screenshots/main.png">
-<meta name="twitter:card" content="summary_large_image">
-```
-
-It is left out until then on purpose: a tag pointing at a missing file makes
-chat clients show a broken card, which looks worse than no image at all.
 
 ## Why these are not generated
 

@@ -6,15 +6,15 @@
 <title>Auricle — earbud control for Linux</title>
 <meta name="description" content="A polished Linux desktop app for Apple earbuds: per-bud battery, noise control, ear detection, auto-pause and head-tracked spatial audio.">
 
-<!-- Link previews. og:image is deliberately absent until a real screenshot
-     exists: a tag pointing at a missing file makes chat clients render a
-     broken card, which is worse than the plain text card they fall back to. -->
+<!-- Link previews. -->
 <meta property="og:type" content="website">
 <meta property="og:title" content="Auricle — earbud control for Linux">
 <meta property="og:description" content="Per-bud battery, noise control, ear detection, auto-pause and head-tracked spatial audio for AirPods-family earbuds on Linux.">
 <meta property="og:url" content="https://alexali29.github.io/auricle/">
 <meta property="og:site_name" content="Auricle">
-<meta name="twitter:card" content="summary">
+<meta property="og:image" content="https://alexali29.github.io/auricle/screenshots/main.png">
+<meta property="og:image:alt" content="The Auricle window showing earbud artwork, battery rings and the noise-control selector">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Auricle — earbud control for Linux">
 <meta name="twitter:description" content="Per-bud battery, noise control, ear detection, auto-pause and head-tracked spatial audio for AirPods-family earbuds on Linux.">
 <meta name="theme-color" content="#fbfbfd" media="(prefers-color-scheme: light)">
@@ -108,7 +108,10 @@
     border:1px solid var(--line);box-shadow:0 1.2rem 3rem var(--shadow-lg);
   }
   .shot figcaption{font-size:.85rem;color:var(--faint);margin-top:.8rem}
-  .hero .shot{margin:3.5rem auto 0;max-width:26rem}
+  .hero .shot{margin:3.5rem auto 0;max-width:24rem}
+  /* The app window is a tall portrait; left unconstrained it would tower over
+     the copy beside it. */
+  .row .shot{max-width:21rem;margin-inline:auto;width:100%}
   .hero .shot figcaption{text-align:center}
   /* A screenshot not yet captured must never render as a broken-image icon.
      The slot becomes a deliberate-looking panel naming what belongs there. */
@@ -189,7 +192,7 @@
     <p class="subnote">Debian packages · amd64 and arm64 · GTK4 and libadwaita · works with AirPods-family earbuds</p>
 
     <figure class="shot missing" data-slot="site/screenshots/main.png">
-      <img src="screenshots/main.png"
+      <img src="screenshots/main.png" width="546" height="942"
            alt="The Auricle window showing earbud artwork, battery rings for both buds and the case, and the noise-control selector"
            onerror="this.closest('figure').classList.add('missing')">
       <figcaption>Everything about your earbuds, in one glance.</figcaption>
@@ -225,7 +228,7 @@
       </dl>
     </div>
     <figure class="shot missing" data-slot="site/screenshots/battery.png">
-      <img src="screenshots/battery.png"
+      <img src="screenshots/battery.png" width="546" height="942"
            alt="Battery rings for the left bud, case and right bud with percentages"
            onerror="this.closest('figure').classList.add('missing')">
       <figcaption>One bud out, one charging, the case at its own level — all at a glance.</figcaption>
@@ -296,7 +299,7 @@
       </dl>
     </div>
     <figure class="shot missing" data-slot="site/screenshots/spatial.png">
-      <img src="screenshots/spatial.png"
+      <img src="screenshots/spatial.png" width="546" height="942"
            alt="Device settings including a Spatial Audio toggle"
            onerror="this.closest('figure').classList.add('missing')">
       <figcaption>One switch. The filters are built on first use.</figcaption>
@@ -333,7 +336,7 @@
       </dl>
     </div>
     <figure class="shot missing" data-slot="site/screenshots/preferences.png">
-      <img src="screenshots/preferences.png"
+      <img src="screenshots/preferences.png" width="546" height="942"
            alt="The Preferences dialog with behaviour, notification and system options"
            onerror="this.closest('figure').classList.add('missing')">
       <figcaption>Every automatic behaviour can be turned off.</figcaption>
@@ -419,7 +422,7 @@ systemctl --user enable --now auricled</code></pre>
 
     <figure class="shot missing" data-slot="site/screenshots/connect.png"
             style="margin:2.5rem 0 0;max-width:24rem">
-      <img src="screenshots/connect.png"
+      <img src="screenshots/connect.png" width="546" height="942"
            alt="Auricle showing paired earbuds that are not currently connected, with a Connect button"
            onerror="this.closest('figure').classList.add('missing')">
       <figcaption>Paired but asleep? Connect without leaving the app.</figcaption>
