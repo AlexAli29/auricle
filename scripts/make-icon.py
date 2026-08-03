@@ -98,6 +98,83 @@ def rounded_mask(side: int, radius: float, supersample: int = 4) -> Image.Image:
     return mask.resize((side, side), Image.LANCZOS)
 
 
+def dominant_hue(img: Image.Image, floor: int) -> tuple[int, int, int]:
+    """The average colour of the saturated pixels: the icon's own accent.
+
+    Sampled rather than hardcoded so the simplified variant cannot drift out of
+    step with the artwork it sits beside in the same theme.
+    """
+    rgb = img.convert("RGB")
+    hsv = rgb.convert("HSV")
+    sat = hsv.getchannel("S")
+    total = [0, 0, 0]
+    n = 0
+    # Every fourth pixel is plenty for an average and keeps this instant on a
+    # multi-megapixel source.
+    for (r, g, b), sv in zip(list(rgb.getdata())[::4], list(sat.getdata())[::4]):
+        if sv > floor:
+            total[0] += r
+            total[1] += g
+            total[2] += b
+            n += 1
+    if n == 0:
+        return (110, 70, 220)
+    return tuple(v // n for v in total)
+
+
+def draw_simple(side: int, accent: tuple[int, int, int],
+                radius: float) -> Image.Image:
+    """A simplified mark for small sizes.
+
+    Photorealistic artwork collapses into a smudge below about 96px, which is
+    the size desktops use in app lists and window switchers -- the most-seen
+    one. The icon theme keeps a separate file per size precisely so small sizes
+    can carry their own, blunter drawing.
+
+    Reduced to what survives 48px: the case silhouette, its lid seam, and the
+    status dot. No earbuds, no highlights, no gradients finer than the
+    background.
+    """
+    ss = 8  # drawn large and downscaled once; small shapes alias badly otherwise
+    big = side * ss
+    img = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+
+    # Background squircle, with a gentle vertical lift so it does not read flat.
+    r, g, b = accent
+    top = tuple(min(255, int(c * 1.22)) for c in (r, g, b))
+    plate = Image.new("RGBA", (big, big))
+    pd = ImageDraw.Draw(plate)
+    for y in range(big):
+        t = y / max(big - 1, 1)
+        pd.line([(0, y), (big, y)], fill=(
+            int(top[0] + (r - top[0]) * t),
+            int(top[1] + (g - top[1]) * t),
+            int(top[2] + (b - top[2]) * t), 255))
+    shape = Image.new("L", (big, big), 0)
+    ImageDraw.Draw(shape).rounded_rectangle(
+        (0, 0, big - 1, big - 1), radius=radius * big, fill=255)
+    img.paste(plate, (0, 0), shape)
+
+    # The case: a wide rounded rectangle, generous enough to stay solid at 48px.
+    m = big * 0.24
+    case = (m, big * 0.28, big - m, big - big * 0.26)
+    d.rounded_rectangle(case, radius=big * 0.115, fill=(255, 255, 255, 255))
+
+    # Lid seam, in the accent so it reads as a division rather than a shadow.
+    seam_y = big * 0.435
+    d.rounded_rectangle(
+        (m + big * 0.045, seam_y - big * 0.016,
+         big - m - big * 0.045, seam_y + big * 0.016),
+        radius=big * 0.016, fill=(r, g, b, 235))
+
+    # Status dot.
+    cx, cy, rr = big / 2, big * 0.60, big * 0.032
+    d.ellipse((cx - rr, cy - rr, cx + rr, cy + rr), fill=(r, g, b, 235))
+
+    return img.resize((side, side), Image.LANCZOS)
+
+
 def svg_wrapper(png: bytes, side: int) -> str:
     """Wrap a raster in SVG for the theme's scalable slot.
 
@@ -133,6 +210,10 @@ def main() -> int:
                     help="saturation above which a pixel counts as artwork, "
                          "0-255. Lower catches more; too low catches the glow "
                          "around the icon (default 110)")
+    ap.add_argument("--simplify-below", type=int, default=96, metavar="PX",
+                    help="draw a simplified mark for sizes below this, since "
+                         "detailed artwork turns to mush when small. 0 uses "
+                         "the source at every size (default 96)")
     ap.add_argument("--no-mask", action="store_true",
                     help="skip corner masking, if the source is already "
                          "transparent outside the icon")
@@ -159,13 +240,23 @@ def main() -> int:
         masked.paste(icon, (0, 0), rounded_mask(side, args.radius))
         icon = masked
 
+    accent = dominant_hue(img, args.floor)
+    if args.simplify_below:
+        print(f"accent     : rgb{accent} sampled from the artwork")
+
     root = Path(args.out)
     written = []
     for size in SIZES:
         dest = root / "hicolor" / f"{size}x{size}" / "apps" / f"{APP_ID}.png"
         dest.parent.mkdir(parents=True, exist_ok=True)
-        icon.resize((size, size), Image.LANCZOS).save(dest, optimize=True)
-        written.append((dest, size))
+        if args.simplify_below and size < args.simplify_below:
+            art = draw_simple(size, accent, args.radius)
+            kind = "simplified"
+        else:
+            art = icon.resize((size, size), Image.LANCZOS)
+            kind = "artwork"
+        art.save(dest, optimize=True)
+        written.append((dest, size, kind))
 
     # A generous raster inside the scalable slot: 512 covers HiDPI without
     # bloating the file.
@@ -176,8 +267,8 @@ def main() -> int:
     buf.write_text(svg_wrapper(tmp.read_bytes(), scalable_px))
     tmp.unlink()
 
-    for dest, size in written:
-        print(f"wrote      : {dest}  ({dest.stat().st_size:,} bytes)")
+    for dest, size, kind in written:
+        print(f"wrote      : {size:3}px {kind:10} {dest.stat().st_size:>7,} bytes")
     print(f"wrote      : {buf}  ({buf.stat().st_size:,} bytes, "
           f"{scalable_px}px raster)")
 
