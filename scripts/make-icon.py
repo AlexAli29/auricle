@@ -214,6 +214,10 @@ def main() -> int:
                     help="draw a simplified mark for sizes below this, since "
                          "detailed artwork turns to mush when small. 0 uses "
                          "the source at every size (default 96)")
+    ap.add_argument("--tray", default="internal/tray/icon.png", metavar="PATH",
+                    help="also write the tray icon, which is embedded into the "
+                         "daemon binary and so is NOT part of the icon theme. "
+                         "Empty string skips it.")
     ap.add_argument("--no-mask", action="store_true",
                     help="skip corner masking, if the source is already "
                          "transparent outside the icon")
@@ -271,6 +275,17 @@ def main() -> int:
         print(f"wrote      : {size:3}px {kind:10} {dest.stat().st_size:>7,} bytes")
     print(f"wrote      : {buf}  ({buf.stat().st_size:,} bytes, "
           f"{scalable_px}px raster)")
+
+    if args.tray:
+        # The tray icon lives inside the Go binary (go:embed), completely
+        # separate from the icon theme -- updating the theme alone leaves the
+        # tray showing whatever the last build baked in. It renders at roughly
+        # 22px, so it gets the simplified mark regardless of --simplify-below.
+        tray = Path(args.tray)
+        tray.parent.mkdir(parents=True, exist_ok=True)
+        draw_simple(128, accent, args.radius).save(tray, optimize=True)
+        print(f"wrote      : {tray}  ({tray.stat().st_size:,} bytes, "
+              f"simplified -- rebuild the daemon for this to take effect)")
 
     if not args.no_mask:
         # Verify the mask did something: fully opaque corners mean the radius
