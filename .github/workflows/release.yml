@@ -1,0 +1,71 @@
+name: Release
+
+# Tagging is the trigger, so a release is always a deliberate act rather than
+# a side effect of merging.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # Refuse to publish something that does not pass its own tests.
+      - name: Vet and test
+        run: |
+          go vet ./...
+          go test -race ./...
+
+      - name: Check the tag matches the declared version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          declared=$(grep -m1 '^VERSION' Makefile | sed 's/.*= *//')
+          echo "tag=$tag Makefile=$declared"
+          [ "$tag" = "$declared" ] || {
+            echo "tag v$tag does not match VERSION $declared in the Makefile."
+            echo "Bump VERSION (and internal/branding) before tagging."
+            exit 1; }
+
+      - name: Build packages
+        run: |
+          make deb GOARCH=amd64
+          make deb GOARCH=arm64
+          ls -la build/*.deb
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: build/*.deb
+          generate_release_notes: true
+          body: |
+            ## Install
+
+            Download the `.deb` for your architecture and:
+
+            ```sh
+            sudo apt install ./auricle_*_amd64.deb
+            systemctl --user daemon-reload
+            systemctl --user enable --now auricled
+            ```
+
+            Then open **Auricle** from your applications menu.
+
+            ## Spatial audio
+
+            Optional and off by default. It needs `pipewire`, `pipewire-bin`,
+            `libmysofa1` and `ffmpeg` (pulled in as *Recommends*). The first
+            time you enable it, the head-related transfer functions are derived
+            on your machine, which takes a few seconds.
+
+            Head tracking is verified on AirPods Pro 3. Yaw polarity is not yet
+            established per session, so the stage may occasionally track the
+            wrong way — which is why the feature is opt-in.

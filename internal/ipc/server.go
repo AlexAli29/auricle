@@ -1,0 +1,219 @@
+package ipc
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"sync"
+
+	"github.com/AlexAli29/auricle/internal/branding"
+)
+
+// Handler executes one IPC method. It returns the result payload or an *Error.
+type Handler func(ctx context.Context, params json.RawMessage) (any, *Error)
+
+// Server accepts local clients, dispatches method calls, and broadcasts
+// events. Slow clients never block the daemon: each client has a bounded
+// outbox and is disconnected if it overflows.
+type Server struct {
+	log      *slog.Logger
+	handlers map[string]Handler
+
+	// snapshot returns the current full state for newly connected clients.
+	snapshot func() any
+
+	mu      sync.Mutex
+	clients map[*client]struct{}
+}
+
+type client struct {
+	conn   net.Conn
+	outbox chan []byte
+}
+
+// SocketPath returns the daemon control socket path.
+func SocketPath() string {
+	dir := os.Getenv("XDG_RUNTIME_DIR")
+	if dir == "" {
+		dir = "/run/user/" + strconv.Itoa(os.Getuid())
+	}
+	return filepath.Join(dir, branding.SocketDir, branding.SocketName)
+}
+
+// NewServer creates a server. snapshot provides the state pushed to clients
+// on connect.
+func NewServer(log *slog.Logger, snapshot func() any) *Server {
+	return &Server{
+		log:      log,
+		handlers: make(map[string]Handler),
+		snapshot: snapshot,
+		clients:  make(map[*client]struct{}),
+	}
+}
+
+// Handle registers a method.
+func (s *Server) Handle(method string, h Handler) { s.handlers[method] = h }
+
+// Run listens on the control socket until ctx is cancelled.
+func (s *Server) Run(ctx context.Context) error {
+	path := SocketPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return fmt.Errorf("creating socket dir: %w", err)
+	}
+	// Remove a stale socket from a previous run. A second live daemon would
+	// steal the socket; the systemd unit prevents concurrent instances.
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("removing stale socket: %w", err)
+	}
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		return fmt.Errorf("listening on %s: %w", path, err)
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		ln.Close()
+		return fmt.Errorf("restricting socket mode: %w", err)
+	}
+	s.log.Info("IPC listening", "socket", path)
+
+	go func() {
+		<-ctx.Done()
+		ln.Close()
+	}()
+	defer os.Remove(path)
+
+	for {
+		conn, err := ln.Accept()
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return fmt.Errorf("accepting IPC client: %w", err)
+		}
+		go s.serveClient(ctx, conn)
+	}
+}
+
+// Broadcast pushes an event to every connected client.
+func (s *Server) Broadcast(event string, data any) {
+	raw, err := json.Marshal(Event{Event: event, Data: data})
+	if err != nil {
+		s.log.Error("encoding event", "event", event, "err", err)
+		return
+	}
+	raw = append(raw, '\n')
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for c := range s.clients {
+		select {
+		case c.outbox <- raw:
+		default:
+			// Client hopelessly behind; drop it. Closing the conn (not
+			// just the outbox) unblocks its reader so the fd is released
+			// and the peer sees the disconnect instead of hanging.
+			close(c.outbox)
+			delete(s.clients, c)
+			c.conn.Close()
+		}
+	}
+}
+
+func (s *Server) serveClient(ctx context.Context, conn net.Conn) {
+	c := &client{conn: conn, outbox: make(chan []byte, 256)}
+
+	// Snapshot and registration happen under one lock so no broadcast can
+	// fall between them (it would be missing from both the snapshot and
+	// the outbox).
+	s.mu.Lock()
+	if snap := s.snapshot(); snap != nil {
+		if raw, err := json.Marshal(Event{Event: "state", Data: snap}); err == nil {
+			c.outbox <- append(raw, '\n')
+		}
+	}
+	s.clients[c] = struct{}{}
+	s.mu.Unlock()
+
+	defer func() {
+		s.mu.Lock()
+		if _, live := s.clients[c]; live {
+			close(c.outbox)
+			delete(s.clients, c)
+		}
+		s.mu.Unlock()
+		conn.Close()
+	}()
+
+	// Writer: single goroutine owns the connection's write side.
+	writerDone := make(chan struct{})
+	go func() {
+		defer close(writerDone)
+		for raw := range c.outbox {
+			if _, err := conn.Write(raw); err != nil {
+				return
+			}
+		}
+	}()
+
+	scanner := bufio.NewScanner(conn)
+	scanner.Buffer(make([]byte, 0, 64*1024), 256*1024)
+	for scanner.Scan() {
+		line := scanner.Bytes()
+		if len(line) == 0 {
+			continue
+		}
+		var req Request
+		if err := json.Unmarshal(line, &req); err != nil {
+			s.reply(c, Response{Error: &Error{Code: CodeBadRequest, Message: "invalid JSON: " + err.Error()}})
+			continue
+		}
+		s.dispatch(ctx, c, req)
+	}
+	if err := scanner.Err(); err != nil && !errors.Is(err, net.ErrClosed) {
+		s.log.Debug("IPC client read ended", "err", err)
+	}
+}
+
+func (s *Server) dispatch(ctx context.Context, c *client, req Request) {
+	h, ok := s.handlers[req.Method]
+	if !ok {
+		s.reply(c, Response{ID: req.ID, Error: &Error{
+			Code: CodeUnknownMethod, Message: "unknown method " + strconv.Quote(req.Method)}})
+		return
+	}
+	result, herr := h(ctx, req.Params)
+	if herr != nil {
+		s.reply(c, Response{ID: req.ID, Error: herr})
+		return
+	}
+	if result == nil {
+		result = struct{}{}
+	}
+	s.reply(c, Response{ID: req.ID, Result: result})
+}
+
+func (s *Server) reply(c *client, resp Response) {
+	raw, err := json.Marshal(resp)
+	if err != nil {
+		s.log.Error("encoding response", "err", err)
+		return
+	}
+	raw = append(raw, '\n')
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, live := s.clients[c]; !live {
+		return
+	}
+	select {
+	case c.outbox <- raw:
+	default:
+		close(c.outbox)
+		delete(s.clients, c)
+		c.conn.Close()
+	}
+}

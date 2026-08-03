@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Vet
+        run: go vet ./...
+
+      # The race detector is on because the daemon fans device events out to
+      # IPC clients, the tray and the spatial renderer concurrently.
+      #
+      # Tests that need a real PipeWire graph or a paired accessory skip
+      # themselves rather than fail, so this is meaningful on a bare runner
+      # while still exercising everything portable.
+      - name: Test
+        run: go test -race ./...
+
+      - name: Gofmt
+        run: |
+          unformatted=$(gofmt -l cmd internal)
+          if [ -n "$unformatted" ]; then
+            echo "these files need gofmt:"; echo "$unformatted"; exit 1
+          fi
+
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # The UI cannot be imported headlessly without GTK, so this is a syntax
+      # gate rather than a test suite -- it catches the class of mistake that
+      # would otherwise only appear when a user opens the app.
+      - name: Byte-compile the UI and scripts
+        run: python3 -m compileall -q ui/auricle_ui scripts
+
+  package:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # Cross-compiling needs no toolchain: the daemon is cgo-free.
+      - name: Build ${{ matrix.arch }} package
+        run: make deb GOARCH=${{ matrix.arch }}
+
+      - name: Verify the package declares the right architecture
+        run: |
+          deb=$(ls build/*.deb)
+          got=$(dpkg-deb -f "$deb" Architecture)
+          echo "$deb -> $got"
+          [ "$got" = "${{ matrix.arch }}" ] || {
+            echo "architecture mismatch: package says $got"; exit 1; }
+          dpkg-deb -c "$deb" | grep -q usr/share/auricle/scripts/build-hrir-bank.py || {
+            echo "package is missing the spatial audio generator scripts"; exit 1; }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: auricle-${{ matrix.arch }}-deb
+          path: build/*.deb

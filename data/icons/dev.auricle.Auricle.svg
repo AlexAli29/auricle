@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="128" height="128" viewBox="0 0 128 128" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#62a0ea"/>
+      <stop offset="1" stop-color="#1c71d8"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <!-- tile -->
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#bg)"/>
+  <rect x="8" y="8" width="112" height="56" rx="26" fill="url(#sheen)"/>
+
+  <!-- soft ground shadow -->
+  <ellipse cx="64" cy="98" rx="34" ry="5" fill="#000000" opacity="0.12"/>
+
+  <!-- left earbud -->
+  <g fill="#ffffff">
+    <circle cx="47" cy="52" r="12.5"/>
+    <rect x="41.5" y="58" width="11" height="34" rx="5.5"/>
+    <circle cx="47" cy="52" r="5" fill="#1a5fb4" opacity="0.35"/>
+  </g>
+
+  <!-- right earbud (mirrored) -->
+  <g fill="#ffffff">
+    <circle cx="81" cy="52" r="12.5"/>
+    <rect x="75.5" y="58" width="11" height="34" rx="5.5"/>
+    <circle cx="81" cy="52" r="5" fill="#1a5fb4" opacity="0.35"/>
+  </g>
+
+  <!-- sound arcs -->
+  <g fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round" opacity="0.85">
+    <path d="M 24 44 A 22 22 0 0 0 18 52 A 22 22 0 0 0 24 60"/>
+    <path d="M 104 44 A 22 22 0 0 1 110 52 A 22 22 0 0 1 104 60"/>
+  </g>
+</svg>

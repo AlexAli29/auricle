@@ -1,0 +1,77 @@
+/* Auricle — minimal styling on top of libadwaita. */
+
+.device-name {
+  font-weight: 700;
+  letter-spacing: -0.2px;
+}
+
+.wear-chip {
+  background: alpha(currentColor, 0.07);
+  border-radius: 999px;
+  padding: 3px 12px;
+  font-weight: 600;
+}
+
+.battery-percent {
+  font-weight: 600;
+  font-feature-settings: "tnum";
+}
+
+/* Segmented control: the widget draws its own track and thumb; keep the
+   buttons visually bare so only content shows. */
+.segmented .segment,
+.segmented .segment:hover,
+.segmented .segment:active,
+.segmented .segment:focus {
+  background: none;
+  box-shadow: none;
+  outline: none;
+  min-height: 0;
+  padding: 0;
+}
+
+.segmented .segment-label {
+  font-size: 0.76em;
+  font-weight: 600;
+}
+
+.segmented .segment image {
+  -gtk-icon-size: 15px;
+  opacity: 0.75;
+}
+
+.segmented .segment-active image {
+  opacity: 1;
+}
+
+.quiet-action {
+  font-weight: 500;
+}
+
+/* Accessory settings card */
+.settings-card {
+  background: alpha(currentColor, 0.05);
+  border-radius: 14px;
+}
+
+/* Padding (not margin) keeps the separator clear of the controls. */
+.setting-row {
+  padding-top: 13px;
+  padding-bottom: 13px;
+}
+
+.settings-card > box:not(:last-child) {
+  border-bottom: 1px solid alpha(currentColor, 0.07);
+}
+
+.setting-label {
+  font-size: 0.92em;
+}
+
+/* Explains why a setting is unavailable, or that it is still starting.
+   Dimmed and smaller so it reads as supporting detail rather than a
+   second setting. */
+.setting-hint {
+  font-size: 0.8em;
+  opacity: 0.55;
+}

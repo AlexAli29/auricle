@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Auricle
+GenericName=Earbud Manager
+Comment=Battery, noise control and auto-pause for AirPods
+Exec=auricle
+Icon=dev.auricle.Auricle
+Terminal=false
+Categories=Utility;Audio;GNOME;GTK;
+Keywords=airpods;earbuds;bluetooth;battery;headphones;anc;
+StartupNotify=true
+StartupWMClass=dev.auricle.Auricle

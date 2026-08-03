@@ -1,0 +1,126 @@
+# Auricle
+
+**A polished AirPods experience for the Linux desktop.**
+
+Auricle gives AirPods-family earbuds the first-party treatment GNOME never
+shipped: live battery for both buds and the case, one-click listening-mode
+(noise control) switching, in-ear detection that pauses and resumes your
+music, connect/disconnect from a tray icon or a clean GTK4 window, desktop
+notifications, and diagnostics that actually explain what's wrong.
+
+*Auricle is an independent open-source project. It is not affiliated with or
+endorsed by Apple; "AirPods" is used only to describe compatibility.*
+
+| | |
+|---|---|
+| Battery hero with animated rings, charging bolts and wear status | Listening modes: Off · Transparency · Adaptive · Cancellation |
+| Auto-pause on removal, auto-resume on insert (MPRIS) | Tray icon with battery and quick mode switching |
+| Connect / disconnect, rename, audio profile (A2DP/HFP) | Diagnostics page + `auricled --diagnose` |
+
+## How it works
+
+A small Go service (`auricled`, a systemd **user** unit) watches BlueZ for
+AirPods-family devices and speaks their accessory control protocol over an
+unprivileged L2CAP channel — no root, no kernel patches, no drivers. A
+GTK4/libadwaita app (`auricle`) renders whatever the service reports, over a
+local Unix socket. Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
+[docs/PROTOCOL.md](docs/PROTOCOL.md), [docs/IPC.md](docs/IPC.md).
+
+Verified on Ubuntu 24.04 (GNOME 46, Wayland, BlueZ 5.72, PipeWire 1.0) with
+AirPods Pro 3, including live battery/ear/noise-mode data.
+
+## Install
+
+Requirements: Linux with BlueZ ≥ 5.60 and systemd; GTK 4.14+ and libadwaita
+1.5+ with PyGObject for the UI (preinstalled on Ubuntu 24.04+ GNOME); Go
+1.24+ only to build.
+
+```sh
+make            # builds bin/auricled
+make install    # installs to ~/.local (no root needed)
+make enable     # enables + starts the background service
+```
+
+Then launch **Auricle** from the app grid, or click the tray icon.
+
+System-wide instead: `sudo make install PREFIX=/usr`. Debian package:
+`make deb` → `build/auricle_<version>_amd64.deb`.
+
+Uninstall: `make disable && make uninstall`.
+
+### GNOME note (tray)
+
+The tray icon uses the StatusNotifier protocol. Ubuntu ships the
+AppIndicator extension enabled by default; on vanilla GNOME install/enable
+`gnome-shell-extension-appindicator`. Everything else works without it.
+
+## Using it
+
+- **Window** — battery rings for Left / Case / Right animate on change;
+  a chip shows wear state ("One bud out", "In case"). The noise-control
+  group only shows modes your model supports. Preferences and Diagnostics
+  live in the footer and the header menu.
+- **Tray** — hover for battery, click for the menu: open the app, switch
+  listening modes, or quit the service.
+- **Auto-pause** — remove a bud and playing MPRIS players pause; put it
+  back and they resume (only if Auricle paused them). Tune in Preferences:
+  pause on one bud vs. both, resume on/off.
+- **Notifications** — connection (with battery) and low-battery warnings;
+  thresholds in Preferences.
+
+## Troubleshooting
+
+Run:
+
+```sh
+auricled --diagnose
+```
+
+Every check prints ok / warn / fail with an explanation (BlueZ, adapter
+power, L2CAP availability, PipeWire/WirePlumber, notification server, tray
+host). The same checks live in the app's Diagnostics page, per-device rows
+included.
+
+Common cases:
+
+- **"Paired but not connected"** — click Connect in Auricle, or connect
+  from GNOME's Bluetooth settings.
+- **Connected, but battery/controls show "limited info"** — the control
+  channel didn't produce data. This resolves on the next (re)connection of
+  the earbuds; Auricle retries automatically. It can also happen while an
+  iPhone/iPad owns the earbuds' attention. If it persists across
+  reconnects, see `scripts/apple-vendor-id.sh` (advanced, read the
+  warnings inside).
+- **No tray icon on GNOME** — enable the AppIndicator extension (see
+  above); the diagnostics page detects this.
+- **Service not running** — the app's status page offers "Start Service";
+  or `systemctl --user enable --now auricled`.
+
+## Development
+
+```sh
+make test                         # go vet + unit tests (-race)
+go run ./cmd/auricled -log-level debug   # run the daemon in the foreground
+scripts/dev-fake-daemon.py        # fake daemon for UI work (see --scenario)
+AURICLE_SOCKET=/tmp/a.sock python3 ui/auricle-bin   # UI against the fake
+scripts/dev-screenshot.py         # offscreen PNGs of the window (Wayland-safe)
+```
+
+The UI never talks to Bluetooth directly; everything flows through the IPC
+contract in [docs/IPC.md](docs/IPC.md), so frontends and the daemon evolve
+independently.
+
+## Naming
+
+"Auricle" is a working name (the auricle is the outer ear). It is
+centralized in `internal/branding/branding.go`, `ui/auricle_ui/branding.py`,
+the `data/` desktop files and the `Makefile` — grep for `auricle` before a
+rename. No Apple assets, fonts, icons or layouts are used.
+
+## License
+
+MIT — see [LICENSE](LICENSE). Protocol knowledge builds on the
+reverse-engineering documentation of the
+[librepods](https://github.com/librepods-org/librepods) project (GPL-3.0);
+Auricle contains an independent implementation of the protocol facts and no
+librepods code.
