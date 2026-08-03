@@ -132,6 +132,7 @@ type Capabilities struct {
 	AdaptiveMode          bool `json:"adaptive_mode"`
 	EarDetection          bool `json:"ear_detection"`
 	ConversationAwareness bool `json:"conversation_awareness"`
+	HeadTracking          bool `json:"head_tracking"`
 }
 
 // Check is one diagnostics result row.

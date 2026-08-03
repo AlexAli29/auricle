@@ -132,7 +132,7 @@ class AuricleWindow(Adw.ApplicationWindow):
             self._stack.set_visible_child_name("no-device")
             return
         self._device_page.update(device)
-        self._device_page.update_spatial(self._spatial)
+        self._device_page.update_spatial(self._spatial, device.get("capabilities"))
         self._stack.set_visible_child_name("device")
 
     def _selected_device(self) -> dict | None:
@@ -172,7 +172,8 @@ class AuricleWindow(Adw.ApplicationWindow):
             device = self._selected_device()
             if device is not None:
                 self._device_page.update(device)
-                self._device_page.update_spatial(getattr(self, "_spatial", {}))
+                self._device_page.update_spatial(getattr(self, "_spatial", {}),
+                                                 device.get("capabilities"))
 
     # -- helpers exposed to child pages -------------------------------------
 

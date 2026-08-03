@@ -449,9 +449,20 @@ class DevicePage(Gtk.Box):
                           {"address": self._address, "enabled": active}, done)
         return False
 
-    def update_spatial(self, spatial: dict | None) -> None:
+    def update_spatial(self, spatial: dict | None, capabilities: dict | None = None) -> None:
         """Reflect renderer state, which is global rather than per-device."""
         spatial = spatial or {}
+
+        # Hidden entirely on models with no motion sensors. The renderer would
+        # still produce a binaural mix there, but the point of the feature is a
+        # stage that holds still while your head moves -- offering it on the
+        # first two AirPods generations promises something the hardware cannot
+        # do. Matches how unsupported noise-control modes are hidden rather
+        # than shown greyed out.
+        if not (capabilities or {}).get("head_tracking"):
+            self._spatial_row.set_visible(False)
+            return
+
         available = bool(spatial.get("available"))
         self._spatial_row.set_visible(True)
 

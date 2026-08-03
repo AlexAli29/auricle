@@ -22,6 +22,17 @@ type Capabilities struct {
 	AdaptiveMode          bool `json:"adaptive_mode"`
 	EarDetection          bool `json:"ear_detection"`
 	ConversationAwareness bool `json:"conversation_awareness"`
+
+	// HeadTracking reports whether the model carries motion sensors, and so
+	// whether head-tracked spatial audio can work at all. The first two AirPods
+	// generations have no such sensors: offering the feature there would promise
+	// something the hardware cannot do.
+	//
+	// Only 0x2027 is verified locally. The rest follows Apple's own published
+	// support for head-tracked spatial audio, which is an inference from vendor
+	// documentation rather than a measurement -- treat corrections from other
+	// hardware as more authoritative than this table.
+	HeadTracking bool `json:"head_tracking"`
 }
 
 // Model is a recognized product.
@@ -39,17 +50,17 @@ const appleVendorID = 0x004C
 var modelsByProduct = map[uint16]Model{
 	0x2002: {"AirPods (1st generation)", KindAirPods, Capabilities{EarDetection: true}},
 	0x200F: {"AirPods (2nd generation)", KindAirPods, Capabilities{EarDetection: true}},
-	0x2013: {"AirPods (3rd generation)", KindAirPods, Capabilities{EarDetection: true}},
-	0x2019: {"AirPods (3rd generation)", KindAirPods, Capabilities{EarDetection: true}},
-	0x200E: {"AirPods Pro", KindAirPodsPro, Capabilities{NoiseControl: true, EarDetection: true}},
-	0x2014: {"AirPods Pro (2nd generation)", KindAirPodsPro, Capabilities{NoiseControl: true, AdaptiveMode: true, EarDetection: true, ConversationAwareness: true}},
-	0x2024: {"AirPods Pro (2nd generation)", KindAirPodsPro, Capabilities{NoiseControl: true, AdaptiveMode: true, EarDetection: true, ConversationAwareness: true}},
+	0x2013: {"AirPods (3rd generation)", KindAirPods, Capabilities{EarDetection: true, HeadTracking: true}},
+	0x2019: {"AirPods (3rd generation)", KindAirPods, Capabilities{EarDetection: true, HeadTracking: true}},
+	0x200E: {"AirPods Pro", KindAirPodsPro, Capabilities{NoiseControl: true, EarDetection: true, HeadTracking: true}},
+	0x2014: {"AirPods Pro (2nd generation)", KindAirPodsPro, Capabilities{NoiseControl: true, AdaptiveMode: true, EarDetection: true, HeadTracking: true, ConversationAwareness: true}},
+	0x2024: {"AirPods Pro (2nd generation)", KindAirPodsPro, Capabilities{NoiseControl: true, AdaptiveMode: true, EarDetection: true, HeadTracking: true, ConversationAwareness: true}},
 	// 0x2027 verified locally: reports model number A3064 (AirPods Pro 3).
-	0x2027: {"AirPods Pro 3", KindAirPodsPro, Capabilities{NoiseControl: true, AdaptiveMode: true, EarDetection: true, ConversationAwareness: true}},
-	0x200A: {"AirPods Max", KindAirPodsMax, Capabilities{NoiseControl: true, EarDetection: true}},
-	0x201F: {"AirPods Max", KindAirPodsMax, Capabilities{NoiseControl: true, EarDetection: true}},
-	0x2032: {"AirPods 4", KindAirPods, Capabilities{EarDetection: true}},
-	0x2033: {"AirPods 4 (ANC)", KindAirPods, Capabilities{NoiseControl: true, AdaptiveMode: true, EarDetection: true, ConversationAwareness: true}},
+	0x2027: {"AirPods Pro 3", KindAirPodsPro, Capabilities{NoiseControl: true, AdaptiveMode: true, EarDetection: true, HeadTracking: true, ConversationAwareness: true}},
+	0x200A: {"AirPods Max", KindAirPodsMax, Capabilities{NoiseControl: true, EarDetection: true, HeadTracking: true}},
+	0x201F: {"AirPods Max", KindAirPodsMax, Capabilities{NoiseControl: true, EarDetection: true, HeadTracking: true}},
+	0x2032: {"AirPods 4", KindAirPods, Capabilities{EarDetection: true, HeadTracking: true}},
+	0x2033: {"AirPods 4 (ANC)", KindAirPods, Capabilities{NoiseControl: true, AdaptiveMode: true, EarDetection: true, HeadTracking: true, ConversationAwareness: true}},
 }
 
 // Identify decides whether a device is AirPods-family, using the modalias
