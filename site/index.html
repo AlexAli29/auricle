@@ -188,7 +188,7 @@
     </div>
     <p class="subnote">Debian packages · amd64 and arm64 · GTK4 and libadwaita · works with AirPods-family earbuds</p>
 
-    <figure class="shot missing" data-slot="site/screenshots/main.png — the device view: model artwork, three battery rings, the noise-control selector">
+    <figure class="shot missing" data-slot="site/screenshots/main.png">
       <img src="screenshots/main.png"
            alt="The Auricle window showing earbud artwork, battery rings for both buds and the case, and the noise-control selector"
            onerror="this.closest('figure').classList.add('missing')">
@@ -224,11 +224,11 @@
         <dd>Levels persist to disk, so an update or a reboot does not blank the display.</dd>
       </dl>
     </div>
-    <figure class="shot missing" data-slot="site/screenshots/battery.png — close-up of the three battery rings, ideally with one bud charging">
+    <figure class="shot missing" data-slot="site/screenshots/battery.png">
       <img src="screenshots/battery.png"
            alt="Battery rings for the left bud, case and right bud with percentages"
            onerror="this.closest('figure').classList.add('missing')">
-      <figcaption>A ring each, with the charging bolt where it applies.</figcaption>
+      <figcaption>One bud out, one charging, the case at its own level — all at a glance.</figcaption>
     </figure>
   </div>
 </div>
@@ -256,12 +256,12 @@
         <dd>Switch modes without bringing up a window, on GNOME or KDE.</dd>
       </dl>
     </div>
-    <figure class="shot missing" data-slot="site/screenshots/noise.png — the noise-control selector with the glass thumb on one mode">
-      <img src="screenshots/noise.png"
-           alt="A segmented control offering Off, Transparency, Adaptive and Cancellation"
-           onerror="this.closest('figure').classList.add('missing')">
-      <figcaption>The selector follows the earbuds, not the last click.</figcaption>
-    </figure>
+    <div class="grid" style="align-content:start">
+      <div class="card"><h3>Off</h3><p>No processing — the earbuds pass sound through untouched.</p></div>
+      <div class="card"><h3>Transparency</h3><p>The room comes through, so you can hold a conversation.</p></div>
+      <div class="card"><h3>Adaptive</h3><p>Moves between the two as your surroundings change.</p></div>
+      <div class="card"><h3>Cancellation</h3><p>Full suppression of steady background noise.</p></div>
+    </div>
   </div>
 </div>
 
@@ -295,7 +295,7 @@
         right one for your distribution.</dd>
       </dl>
     </div>
-    <figure class="shot missing" data-slot="site/screenshots/spatial.png — the settings card with the Spatial Audio toggle switched on">
+    <figure class="shot missing" data-slot="site/screenshots/spatial.png">
       <img src="screenshots/spatial.png"
            alt="Device settings including a Spatial Audio toggle"
            onerror="this.closest('figure').classList.add('missing')">
@@ -326,13 +326,17 @@
         <dd>Browsers, music players, video — anything speaking the desktop standard.</dd>
         <dt>Correct about which side</dt>
         <dd>Worn and stowed sides come from the earbuds' own reporting, per bud.</dd>
+        <dt>Yours to configure</dt>
+        <dd>Pause on removal, resume on insert, and whether a single bud counts —
+        each can be turned off. So can the connection notifications, the low-battery
+        warning and its threshold, and the tray icon.</dd>
       </dl>
     </div>
-    <figure class="shot missing" data-slot="site/screenshots/ear.png — the device view with one bud out of the case, showing the wear status pill">
-      <img src="screenshots/ear.png"
-           alt="The device view showing one bud worn and the other in the case"
+    <figure class="shot missing" data-slot="site/screenshots/preferences.png">
+      <img src="screenshots/preferences.png"
+           alt="The Preferences dialog with behaviour, notification and system options"
            onerror="this.closest('figure').classList.add('missing')">
-      <figcaption>State-driven artwork: what you see is what you are wearing.</figcaption>
+      <figcaption>Every automatic behaviour can be turned off.</figcaption>
     </figure>
   </div>
 </div>
@@ -412,6 +416,14 @@ systemctl --user daemon-reload
 systemctl --user enable --now auricled</code></pre>
     <p class="sub">Open <strong>Auricle</strong> from your applications menu. The
     background service starts with your session from then on.</p>
+
+    <figure class="shot missing" data-slot="site/screenshots/connect.png"
+            style="margin:2.5rem 0 0;max-width:24rem">
+      <img src="screenshots/connect.png"
+           alt="Auricle showing paired earbuds that are not currently connected, with a Connect button"
+           onerror="this.closest('figure').classList.add('missing')">
+      <figcaption>Paired but asleep? Connect without leaving the app.</figcaption>
+    </figure>
 
     <h2 style="margin-top:2.5rem">Turning on spatial audio</h2>
     <p class="sub">Flip the switch in the app, then pick <strong>Auricle Spatial
