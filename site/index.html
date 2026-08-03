@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Auricle — earbud control for Linux</title>
+<meta name="description" content="A polished Linux desktop app for Apple earbuds: battery, noise control, ear detection and head-tracked spatial audio.">
+<!--
+  Self-contained by design: no external fonts, scripts or stylesheets. The
+  system font stack is used deliberately -- redistributing a proprietary
+  typeface would be a licensing problem, and the system UI font is what the
+  app itself renders in.
+-->
+<style>
+  :root{
+    --bg:#fbfbfd; --panel:#fff; --ink:#1b1c1f; --muted:#5d616b;
+    --line:#e4e5ea; --accent:#2f6fed; --accent-ink:#fff; --shadow:rgba(20,22,30,.10);
+  }
+  @media (prefers-color-scheme:dark){
+    :root{ --bg:#0e0f12; --panel:#16181d; --ink:#f2f3f5; --muted:#a2a7b3;
+           --line:#262a32; --accent:#5b8dff; --shadow:rgba(0,0,0,.45); }
+  }
+  :root[data-theme="dark"]{
+    --bg:#0e0f12; --panel:#16181d; --ink:#f2f3f5; --muted:#a2a7b3;
+    --line:#262a32; --accent:#5b8dff; --shadow:rgba(0,0,0,.45);
+  }
+  :root[data-theme="light"]{
+    --bg:#fbfbfd; --panel:#fff; --ink:#1b1c1f; --muted:#5d616b;
+    --line:#e4e5ea; --accent:#2f6fed; --shadow:rgba(20,22,30,.10);
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; background:var(--bg); color:var(--ink);
+    font-family:system-ui,-apple-system,"Segoe UI",Cantarell,"Noto Sans",sans-serif;
+    line-height:1.6; -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:74rem;margin:0 auto;padding:0 1.5rem}
+  header{padding:5rem 0 3rem;text-align:center}
+  .mark{
+    display:inline-flex;align-items:center;gap:.6rem;font-weight:600;
+    letter-spacing:-.01em;color:var(--muted);font-size:.95rem;margin-bottom:2rem;
+  }
+  .mark span{
+    width:1.6rem;height:1.6rem;border-radius:.5rem;
+    background:linear-gradient(145deg,var(--accent),#8a5cf6);
+  }
+  h1{
+    font-size:clamp(2.4rem,6vw,4rem);line-height:1.05;letter-spacing:-.03em;
+    margin:0 0 1rem;font-weight:680;
+  }
+  .lede{font-size:clamp(1.05rem,2.2vw,1.3rem);color:var(--muted);max-width:38rem;margin:0 auto 2.5rem}
+  .cta{display:flex;gap:.75rem;justify-content:center;flex-wrap:wrap}
+  .btn{
+    display:inline-block;padding:.8rem 1.5rem;border-radius:999px;
+    font-weight:560;text-decoration:none;border:1px solid transparent;
+    transition:transform .15s ease, box-shadow .15s ease;
+  }
+  .btn:hover{transform:translateY(-1px)}
+  .btn-primary{background:var(--accent);color:var(--accent-ink);box-shadow:0 .5rem 1.5rem var(--shadow)}
+  .btn-ghost{border-color:var(--line);color:var(--ink)}
+  .note{font-size:.85rem;color:var(--muted);margin-top:1rem}
+  figure{margin:3.5rem 0 0}
+  figure img{
+    width:100%;height:auto;display:block;border-radius:1rem;
+    border:1px solid var(--line);box-shadow:0 1.5rem 3rem var(--shadow);
+  }
+  figure figcaption{font-size:.85rem;color:var(--muted);margin-top:.75rem;text-align:center}
+  /* A screenshot that has not been captured yet must not render as a broken
+     image icon; the slot collapses and says what belongs there instead. */
+  figure.missing img{display:none}
+  figure.missing::before{
+    content:attr(data-placeholder);display:flex;align-items:center;
+    justify-content:center;min-height:14rem;border:1px dashed var(--line);
+    border-radius:1rem;color:var(--muted);font-size:.9rem;text-align:center;padding:2rem;
+  }
+  section{padding:4.5rem 0;border-top:1px solid var(--line)}
+  h2{font-size:clamp(1.6rem,3.4vw,2.2rem);letter-spacing:-.02em;margin:0 0 .75rem;font-weight:640}
+  .sub{color:var(--muted);max-width:42rem;margin:0 0 2.5rem}
+  .grid{display:grid;gap:1.25rem;grid-template-columns:repeat(auto-fit,minmax(15rem,1fr))}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:1rem;padding:1.5rem}
+  .card h3{margin:0 0 .5rem;font-size:1.05rem;font-weight:600}
+  .card p{margin:0;color:var(--muted);font-size:.94rem}
+  pre{
+    background:var(--panel);border:1px solid var(--line);border-radius:.75rem;
+    padding:1.1rem 1.25rem;overflow-x:auto;font-size:.88rem;line-height:1.55;
+  }
+  code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+  .caveat{
+    background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--accent);
+    border-radius:.6rem;padding:1.1rem 1.25rem;color:var(--muted);font-size:.92rem;
+  }
+  .caveat strong{color:var(--ink)}
+  footer{padding:3rem 0 4rem;border-top:1px solid var(--line);color:var(--muted);font-size:.85rem}
+  footer a{color:var(--accent)}
+  ul.plain{margin:0;padding-left:1.2rem;color:var(--muted);font-size:.94rem}
+  ul.plain li{margin:.35rem 0}
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <header>
+    <div class="mark"><span aria-hidden="true"></span>Auricle</div>
+    <h1>Your earbuds, properly supported on Linux.</h1>
+    <p class="lede">
+      Battery for each bud and the case, noise-control modes, ear detection,
+      auto-pause — and head-tracked spatial audio. Runs quietly in the
+      background and appears where you expect it.
+    </p>
+    <div class="cta">
+      <a class="btn btn-primary" href="https://github.com/AlexAli29/auricle/releases/latest">Download the latest build</a>
+      <a class="btn btn-ghost" href="https://github.com/AlexAli29/auricle">View the source</a>
+    </div>
+    <p class="note">Debian packages for amd64 and arm64 · GTK4 · works with AirPods-family earbuds</p>
+
+    <figure class="missing" data-placeholder="site/screenshots/main.png — the device view: artwork, battery rings, noise-control selector">
+      <img src="screenshots/main.png" alt="The Auricle device view showing battery levels and noise-control modes"
+           onerror="this.closest('figure').classList.add('missing')">
+      <figcaption>Live device state — each bud, the case, and what you are wearing right now.</figcaption>
+    </figure>
+  </header>
+</div>
+
+<section>
+  <div class="wrap">
+    <h2>What it does</h2>
+    <p class="sub">Built against real hardware rather than guesswork. Every protocol
+    value in the source traces to a measurement recorded beside it.</p>
+    <div class="grid">
+      <div class="card">
+        <h3>Battery that survives a closed case</h3>
+        <p>Per-bud and case levels, with charging state. Last-known readings persist,
+        so a shut case still tells you something instead of nothing.</p>
+      </div>
+      <div class="card">
+        <h3>Noise control</h3>
+        <p>Off, Transparency, Adaptive and Cancellation, switchable from the app or
+        the tray, reflecting whatever the earbuds actually report.</p>
+      </div>
+      <div class="card">
+        <h3>Auto-pause</h3>
+        <p>Take a bud out and playback pauses through MPRIS; put it back and it
+        resumes. Works with any player that speaks the standard.</p>
+      </div>
+      <div class="card">
+        <h3>Spatial audio with head tracking</h3>
+        <p>A binaural renderer steered by head movement, so the sound stage stays
+        put in the room while you turn. About 2% of one CPU core.</p>
+      </div>
+      <div class="card">
+        <h3>Device settings</h3>
+        <p>Conversation Awareness, Personalized Volume, Volume Control, one-bud
+        noise control, ear detection and tone volume.</p>
+      </div>
+      <div class="card">
+        <h3>Honest diagnostics</h3>
+        <p>When something cannot work on your system, it says which package is
+        missing and names the right one for your distribution.</p>
+      </div>
+    </div>
+
+    <figure class="missing" data-placeholder="site/screenshots/settings.png — the settings card with the Spatial Audio toggle">
+      <img src="screenshots/settings.png" alt="Device settings including the Spatial Audio toggle"
+           onerror="this.closest('figure').classList.add('missing')">
+      <figcaption>Settings read back from the earbuds, not remembered guesses.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>Install</h2>
+    <p class="sub">Download the package for your architecture from the
+    <a href="https://github.com/AlexAli29/auricle/releases/latest">latest release</a>, then:</p>
+<pre><code>sudo apt install ./auricle_*_amd64.deb
+systemctl --user daemon-reload
+systemctl --user enable --now auricled</code></pre>
+    <p class="sub">Open <strong>Auricle</strong> from your applications menu. The
+    background service starts with your session from then on.</p>
+
+    <h2 style="margin-top:3rem">Spatial audio</h2>
+    <p class="sub">Optional and off by default. Turn it on in the app, then choose
+    <strong>Auricle Spatial Audio</strong> as your output device. The first time,
+    it derives head-related transfer functions on your machine — a few seconds,
+    once.</p>
+    <div class="caveat">
+      <strong>Worth knowing.</strong> Head tracking is verified on AirPods Pro 3.
+      Which direction the earbuds report a turn in is not yet established per
+      session, so the stage may occasionally move the wrong way — which is why
+      the feature is opt-in rather than on by default. The earbuds' sensor stream
+      also cannot be switched off; it runs whenever they are connected.
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>Requirements</h2>
+    <ul class="plain">
+      <li>A modern Linux desktop with BlueZ — developed on Ubuntu with GNOME on Wayland</li>
+      <li>GTK4 and libadwaita for the app window</li>
+      <li>For spatial audio: PipeWire, <code>pw-cli</code>, <code>libmysofa</code> and
+          <code>ffmpeg</code> (installed as recommendations, not requirements)</li>
+      <li>Everything except spatial audio works without PipeWire</li>
+    </ul>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <p>Auricle is an independent project, not affiliated with or endorsed by Apple Inc.
+    “AirPods” is a trademark of Apple Inc., used here only to describe compatibility.</p>
+    <p><a href="https://github.com/AlexAli29/auricle">Source and issues on GitHub</a></p>
+  </div>
+</footer>
+
+</body>
+</html>

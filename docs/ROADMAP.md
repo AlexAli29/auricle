@@ -3,17 +3,17 @@
 Deliberately deferred, with the awkward parts named so they are not
 rediscovered as surprises.
 
-## Landing page with screenshots
+## Landing page
 
-A page presenting the app and linking the newest build.
+**Done** -- `site/index.html`, published to GitHub Pages by
+`.github/workflows/pages.yml`. It links `releases/latest` so the download
+never goes stale, is self-contained (CI fails if an external reference slips
+in), and adapts to light and dark themes.
 
-The build link should resolve to GitHub's `releases/latest` rather than a
-pinned version, so it never goes stale. Screenshots must be captured from a
-real session: the device artwork is state-driven (case open, one bud out,
-both worn), and mocked-up images would misrepresent it.
-
-Trademark constraints apply here as much as in the app -- no Apple logos,
-product photography, or marks. Describing compatibility in prose is fine.
+**Outstanding: the screenshots.** Two slots are empty and collapse to a note
+rather than showing broken images -- see `site/screenshots/README.md`. They
+have to be captured from a real session because the device artwork is
+state-driven; a mock-up would misrepresent the app.
 
 ## Flatpak
 

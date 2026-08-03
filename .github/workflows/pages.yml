@@ -1,0 +1,44 @@
+name: Landing page
+
+on:
+  push:
+    branches: [main]
+    paths: ['site/**', '.github/workflows/pages.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# A queued deploy replaces a running one rather than piling up, but is never
+# cancelled mid-flight -- a half-published site is worse than a stale one.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The page must stay self-contained: a strict-CSP host or an offline
+      # visitor would otherwise get an unstyled document. This fails the build
+      # rather than letting a remote reference slip in unnoticed.
+      - name: Check for external references
+        run: |
+          if grep -nEi '(src|href)="https?://' site/index.html \
+             | grep -vEi 'href="https://github\.com/'; then
+            echo "the page must not load anything from another host"; exit 1
+          fi
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4
