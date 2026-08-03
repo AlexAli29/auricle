@@ -76,13 +76,19 @@ def squarify(box: tuple[int, int, int, int], size: tuple[int, int],
     side = max(right - left, bottom - top) * (1 + pad * 2)
 
     w, h = size
-    side = min(side, w, h)
+    # Round the side to a whole number and derive the far edges from the near
+    # ones. Rounding each edge independently can leave the box a pixel off
+    # square, which then fails to match a square mask.
+    side = int(min(side, w, h))
     half = side / 2
     # Keep the square inside the image without letting it drift off centre
     # more than it must.
     cx = min(max(cx, half), w - half)
     cy = min(max(cy, half), h - half)
-    return (round(cx - half), round(cy - half), round(cx + half), round(cy + half))
+    left, top = round(cx - half), round(cy - half)
+    left = max(0, min(left, w - side))
+    top = max(0, min(top, h - side))
+    return (left, top, left + side, top + side)
 
 
 def rounded_mask(side: int, radius: float, supersample: int = 4) -> Image.Image:
@@ -241,7 +247,7 @@ def main() -> int:
         # Composite onto transparency through the mask, so corners carry no
         # backdrop rather than merely being hidden.
         masked = Image.new("RGBA", icon.size, (0, 0, 0, 0))
-        masked.paste(icon, (0, 0), rounded_mask(side, args.radius))
+        masked.paste(icon, (0, 0), rounded_mask(icon.width, args.radius))
         icon = masked
 
     accent = dominant_hue(img, args.floor)
@@ -283,9 +289,16 @@ def main() -> int:
         # 22px, so it gets the simplified mark regardless of --simplify-below.
         tray = Path(args.tray)
         tray.parent.mkdir(parents=True, exist_ok=True)
-        draw_simple(128, accent, args.radius).save(tray, optimize=True)
-        print(f"wrote      : {tray}  ({tray.stat().st_size:,} bytes, "
-              f"simplified -- rebuild the daemon for this to take effect)")
+        # Follows the same rule as the theme icons: a mark bold enough to hold
+        # up small needs no substitute, and drawing one anyway would put a
+        # different shape in the tray from the one in the app grid.
+        if args.simplify_below:
+            art, kind = draw_simple(128, accent, args.radius), "simplified"
+        else:
+            art, kind = icon.resize((128, 128), Image.LANCZOS), "artwork"
+        art.save(tray, optimize=True)
+        print(f"wrote      : {tray}  ({tray.stat().st_size:,} bytes, {kind} "
+              f"-- rebuild the daemon for this to take effect)")
 
     if not args.no_mask:
         # Verify the mask did something: fully opaque corners mean the radius
