@@ -17,6 +17,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Auricle — earbud control for Linux">
 <meta name="twitter:description" content="Per-bud battery, noise control, ear detection, auto-pause and head-tracked spatial audio for AirPods-family earbuds on Linux.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%232f6fed'/%3E%3Cstop offset='1' stop-color='%238a5cf6'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='url(%23g)'/%3E%3C/svg%3E">
 <meta name="theme-color" content="#fbfbfd" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0b0c0f" media="(prefers-color-scheme: dark)">
 
@@ -113,8 +114,10 @@
      the copy beside it. */
   .row .shot{max-width:21rem;margin-inline:auto;width:100%}
   .hero .shot figcaption{text-align:center}
-  /* A screenshot not yet captured must never render as a broken-image icon.
-     The slot becomes a deliberate-looking panel naming what belongs there. */
+  /* A screenshot that fails to load must not render as a broken-image icon.
+     The `missing` class is added by the img's onerror handler -- never set in
+     the markup, or a successfully loaded image would stay hidden because
+     nothing removes it again. */
   .shot.missing img{display:none}
   .shot.missing::before{
     content:attr(data-slot);display:flex;align-items:center;justify-content:center;
@@ -191,7 +194,7 @@
     </div>
     <p class="subnote">Debian packages · amd64 and arm64 · GTK4 and libadwaita · works with AirPods-family earbuds</p>
 
-    <figure class="shot missing" data-slot="site/screenshots/main.png">
+    <figure class="shot" data-slot="site/screenshots/main.png">
       <img src="screenshots/main.png" width="546" height="942"
            alt="The Auricle window showing earbud artwork, battery rings for both buds and the case, and the noise-control selector"
            onerror="this.closest('figure').classList.add('missing')">
@@ -227,7 +230,7 @@
         <dd>Levels persist to disk, so an update or a reboot does not blank the display.</dd>
       </dl>
     </div>
-    <figure class="shot missing" data-slot="site/screenshots/battery.png">
+    <figure class="shot" data-slot="site/screenshots/battery.png">
       <img src="screenshots/battery.png" width="546" height="942"
            alt="Battery rings for the left bud, case and right bud with percentages"
            onerror="this.closest('figure').classList.add('missing')">
@@ -298,7 +301,7 @@
         right one for your distribution.</dd>
       </dl>
     </div>
-    <figure class="shot missing" data-slot="site/screenshots/spatial.png">
+    <figure class="shot" data-slot="site/screenshots/spatial.png">
       <img src="screenshots/spatial.png" width="546" height="942"
            alt="Device settings including a Spatial Audio toggle"
            onerror="this.closest('figure').classList.add('missing')">
@@ -335,7 +338,7 @@
         warning and its threshold, and the tray icon.</dd>
       </dl>
     </div>
-    <figure class="shot missing" data-slot="site/screenshots/preferences.png">
+    <figure class="shot" data-slot="site/screenshots/preferences.png">
       <img src="screenshots/preferences.png" width="546" height="942"
            alt="The Preferences dialog with behaviour, notification and system options"
            onerror="this.closest('figure').classList.add('missing')">
@@ -420,7 +423,7 @@ systemctl --user enable --now auricled</code></pre>
     <p class="sub">Open <strong>Auricle</strong> from your applications menu. The
     background service starts with your session from then on.</p>
 
-    <figure class="shot missing" data-slot="site/screenshots/connect.png"
+    <figure class="shot" data-slot="site/screenshots/connect.png"
             style="margin:2.5rem 0 0;max-width:24rem">
       <img src="screenshots/connect.png" width="546" height="942"
            alt="Auricle showing paired earbuds that are not currently connected, with a Connect button"
