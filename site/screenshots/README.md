@@ -15,3 +15,16 @@ misrepresent what the app actually does.
 On GNOME, `Super`+`Print` captures a single window. Crop to the window with no
 desktop background, and keep both images the same width so the page's rhythm
 holds.
+
+## Once `main.png` exists
+
+Add an `og:image` to `site/index.html` so shared links render a picture rather
+than a text-only card:
+
+```html
+<meta property="og:image" content="https://alexali29.github.io/auricle/screenshots/main.png">
+<meta name="twitter:card" content="summary_large_image">
+```
+
+It is left out until then on purpose: a tag pointing at a missing file makes
+chat clients show a broken card, which looks worse than no image at all.
