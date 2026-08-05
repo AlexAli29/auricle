@@ -742,15 +742,29 @@ func (d *Daemon) handleEarTransition(ctx context.Context, key string, prev, now 
 		return
 	}
 	// Bud(s) inserted.
-	resumeAt := 1
-	if s.PauseOnSingleEar {
-		resumeAt = 2
-	}
-	if s.AutoResume && pausedByUs && now >= resumeAt {
+	if s.AutoResume && pausedByUs && shouldResume(prev, now) {
 		d.log.Info("ear inserted; resuming media", "in_ear", now)
 		d.mediaCtl.Resume(ctx)
 		d.setPausedByUs(key, false)
 	}
+}
+
+// shouldResume decides whether an insertion should resume playback, given the
+// in-ear count before and after.
+//
+// Any insertion resumes, rather than waiting for a fixed number of buds. The
+// previous rule required a count of two whenever "pause when one bud is
+// removed" was enabled, which made resuming impossible for anyone using a
+// single bud: taking it out paused, putting it back reached a count of one, and
+// the threshold of two could never be met. Symmetrical-looking, but it assumed
+// both buds were worn.
+//
+// prev is negative after a reconnect, because the live count is cleared while
+// disconnected. That still reads as an insertion here, which is what allows
+// playback to resume when the accessory drops the connection on removal and
+// re-establishes it on insertion.
+func shouldResume(prev, now int) bool {
+	return now > prev && now > 0
 }
 
 func (d *Daemon) setPausedByUs(key string, v bool) {
