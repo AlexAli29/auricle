@@ -12,7 +12,7 @@ PREFIX      ?= $(HOME)/.local
 BINDIR       = $(PREFIX)/bin
 SHAREDIR     = $(PREFIX)/share
 APP_ID       = dev.auricle.Auricle
-VERSION      = 0.1.0
+VERSION      = 0.1.1
 GO          ?= go
 
 # User units live in different places for user-local vs system installs.
