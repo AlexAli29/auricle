@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""Exercise only a private, headless Sway display and the embedded simulator."""
+
+import argparse
+import contextlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+
+
+ROOT = Path(__file__).resolve().parent.parent
+BIN = ROOT / "desktop/target/release/auricle-desktop"
+OUT = ROOT / "build/visual"
+
+
+def run(*args):
+    return subprocess.check_output(args, timeout=12)
+
+
+def sway(command):
+    replies = json.loads(run("swaymsg", "-r", command))
+    if not all(r["success"] for r in replies):
+        raise RuntimeError(replies)
+
+
+@contextlib.contextmanager
+def session():
+    with tempfile.TemporaryDirectory(prefix="auricle-wl-") as name:
+        base = Path(name)
+        os.environ.update(XDG_RUNTIME_DIR=name, XDG_DATA_HOME=str(base / "data"),
+                          XDG_CONFIG_HOME=str(base / "config"),
+                          WLR_BACKENDS="headless", WLR_RENDERER="gles2",
+                          WLR_LIBINPUT_NO_DEVICES="1")
+        for key in ("SWAYSOCK", "I3SOCK", "DISPLAY", "WAYLAND_DISPLAY"):
+            os.environ.pop(key, None)
+        conf = base / "sway.conf"
+        conf.write_text("xwayland disable\ndefault_border none\n"
+                        "output * mode 620x850\n"
+                        'no_focus [app_id="^dev.auricle.Hud$"]\n')
+        compositor = subprocess.Popen(["sway", "-c", conf])
+        try:
+            for _ in range(150):
+                sockets = list(base.glob("sway-ipc*.sock"))
+                displays = [p for p in base.glob("wayland-*") if p.is_socket()]
+                if compositor.poll() is not None:
+                    raise RuntimeError("Sway failed to start")
+                if displays and sockets:
+                    break
+                time.sleep(.04)
+            else:
+                raise TimeoutError("private display")
+            os.environ.update(SWAYSOCK=str(sockets[0]), WAYLAND_DISPLAY=displays[0].name)
+            outputs = json.loads(run("swaymsg", "-t", "get_outputs", "-r"))
+            if [output["name"] for output in outputs] != ["HEADLESS-1"]:
+                raise RuntimeError("refusing to capture a non-test desktop")
+            yield base
+        finally:
+            compositor.terminate()
+            compositor.wait(timeout=8)
+
+
+@contextlib.contextmanager
+def app(name, *args):
+    with (OUT / (name + ".log")).open("w") as log:
+        proc = subprocess.Popen([BIN, "--bench", "--sim", *args], stderr=log)
+        try:
+            yield proc
+            if "--hud" not in args:
+                sway(f"[pid={proc.pid}] kill")
+            if proc.wait(timeout=7):
+                raise RuntimeError(f"{name} failed, see {log.name}")
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                proc.wait(timeout=5)
+
+
+def shot(name, baseline, product=False):
+    path = OUT / (name + ".png")
+    run("grim", str(path))
+    if path.stat().st_size < 6000:
+        raise AssertionError(f"{name}: unexpectedly empty screenshot")
+    if product:
+        # A dark stage with no loaded model has no white area in the hero.
+        bright = float(run("magick", path, "-gravity", "center", "-crop", "42%x16%+0-64",
+                           "-colorspace", "Gray", "-threshold", "74%",
+                           "-format", "%[fx:mean]", "info:"))
+        if bright < .04:
+            raise AssertionError(f"{name}: missing product renderer")
+    if baseline and name not in ("heart", "hud"):
+        ref = baseline / path.name
+        if ref.resolve() == path.resolve():
+            raise ValueError("baseline must be separate")
+        error = float(run("magick", ref, path, "-compose", "difference", "-composite",
+                          "-format", "%[fx:mean]", "info:"))
+        if error > .008:
+            raise AssertionError(f"{name}: mean absolute pixel delta {error:.4f}")
+
+
+def record(name, seconds):
+    path = OUT / (name + ".mp4")
+    with subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "image2pipe",
+                           "-framerate", "30", "-vcodec", "ppm", "-i", "-",
+                           "-an", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt",
+                           "yuv420p", "-crf", "17", "-movflags", "+faststart", path],
+                          stdin=subprocess.PIPE) as writer:
+        start = time.monotonic()
+        for i in range(seconds * 30):
+            time.sleep(max(0, start + i / 30 - time.monotonic()))
+            writer.stdin.write(run("grim", "-t", "ppm", "-"))
+        writer.stdin.close()
+        if writer.wait(timeout=10):
+            raise RuntimeError("encoding failed")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--video", action="store_true")
+    parser.add_argument("--baseline", type=Path)
+    args = parser.parse_args()
+    OUT.mkdir(parents=True, exist_ok=True)
+    with session() as base:
+        for page, mode, scale, theme, lang in (
+            ("pods", "620x850", 1, "dark", "en"),
+            ("spatial", "775x1060", 1.25, "light", "ru"),
+            ("heart", "930x1275", 1.5, "dark", "ru"),
+            ("profiles", "1240x1700", 2, "light", "en"),
+            ("tune", "410x870", 1, "dark", "ru"),
+            ("check", "510x800", 1, "light", "ru"),
+            ("sim", "620x950", 1, "dark", "en"),
+            ("quick", "430x656", 1, "light", "ru"),
+            ("hud", "410x316", 1, "dark", "ru"),
+        ):
+            sway(f"output HEADLESS-1 mode {mode} scale {scale}")
+            entry = ["--" + page] if page in ("hud", "quick") else ["--page", page]
+            with app(page, *entry, "--theme", theme, "--lang", lang) as process:
+                time.sleep(4.3 if page == "heart" else 1.65)
+                shot(page, args.baseline, page == "pods")
+                if page == "pods":
+                    run("wtype", "-M", "ctrl", "-k", "3", "-m", "ctrl")
+                    time.sleep(.6)
+                    shot("heart-idle", args.baseline)
+                    if (OUT / "pods.png").read_bytes() == (OUT / "heart-idle.png").read_bytes():
+                        raise AssertionError("keyboard navigation failed")
+                    run("wtype", "-M", "ctrl", "-k", "1", "-m", "ctrl")
+                    time.sleep(.8)
+                    status = Path(f"/proc/{process.pid}/smaps_rollup").read_text()
+                    print([s for s in status.splitlines() if s.startswith(("Rss:", "Pss:"))])
+                    stat = Path(f"/proc/{process.pid}/stat")
+                    ticks = sum(map(int, stat.read_text().split()[13:15]))
+                    time.sleep(3)
+                    delta = sum(map(int, stat.read_text().split()[13:15])) - ticks
+                    print(f"Idle CPU, one core, 3 s: {100*delta/os.sysconf('SC_CLK_TCK')/3:.2f}%")
+                print(page, scale, flush=True)
+        sway("output HEADLESS-1 mode 360x650 scale 1")
+        replay = base / "long.jsonl"
+        replay.write_text(json.dumps({"event": "state", "data": {"devices": [
+            {"paired": True, "address": "SIM", "connected": True, "name": "AirPods Pro · " * 8,
+             "battery": {"left": {"level": 0, "present": True}, "case": {"level": 75, "present": False}}}
+        ]}}) + "\n")
+        with app("long", "--replay", replay, "--lang", "ru", "--theme", "light"):
+            time.sleep(1.5)
+            shot("long", args.baseline)
+        if args.video:
+            sway("output HEADLESS-1 mode 620x850 scale 1")
+            with app("motion", "--demo", "--theme", "dark", "--lang", "ru"):
+                time.sleep(.5)
+                record("motion", 6)
+            with app("pulse", "--page", "heart", "--theme", "light", "--lang", "en"):
+                time.sleep(1.6)
+                record("pulse", 4)
+        if (base / "data/auricle").exists():
+            raise AssertionError("simulator wrote production data")
+
+
+if __name__ == "__main__":
+    main()
