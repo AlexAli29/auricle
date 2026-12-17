@@ -20,7 +20,7 @@ versions have been verified locally for the new identifiers.
 |---|---|---|
 | Rename | AAP 0x1A via rename_device | Implemented. BlueZ alias can differ. |
 | Connect, disconnect | BlueZ Device1 | Implemented for paired devices. |
-| Automatic switching between Apple hosts | Apple ecosystem | Not implemented. |
+| Auto-connect | Linux auto_connect | Implemented, opt in for one known pair. [Limits](PROTOCOL_RESEARCH.md). No Apple host switching. |
 | Automatic ear detection | ear_detection, 0x0A | Implemented. Sensor state and pause policy are separate. |
 | Pause and resume on one or both buds | MPRIS, auto_pause, auto_resume, pause_on_single_ear | Implemented in software. |
 | Microphone | microphone, 0x01 | Implemented. 0 auto, 1 right, 2 left. Separate from Linux source selection. |
@@ -39,7 +39,7 @@ versions have been verified locally for the new identifiers.
 | Case sounds, ear tip fit, per-bud serials | No verified case command, fit result or private disclosure UI | Not implemented. Serial numbers excluded from IPC. |
 | Charging and battery | AAP 0x04, low_battery_threshold | Implemented. Per component, last known levels, local notifications 5–50%. Daemon has no runtime estimate. |
 | Model, firmware | BlueZ, AAP 0x1D | Implemented. Firmware hidden if only a long internal string is available. |
-| A2DP and HFP | set_audio_profile | Implemented in Linux audio stack. Codec choice, balance and EQ are outside AAP. |
+| A2DP and HFP | set_audio_profile | Implemented in Linux audio stack. See playback controls below for codec and balance. No AAP EQ. |
 | Nod and shake actions | Motion input, application-specific policy | Not implemented by daemon. |
 | Pulse | [Heart rate](HEART_RATE.md) | Experimental. Requires paired 0x2027 and an explicit workout request. |
 
@@ -53,3 +53,20 @@ Sources include [Apple controls](https://support.apple.com/en-ca/guide/airpods/-
 [Apple accessibility settings](https://support.apple.com/en-euro/guide/iphone/iph345efe861/26/ios/26),
 [LibrePods control identifiers](https://github.com/librepods-org/librepods/blob/62216190dcccfea976b1014b362d89d24667c5c1/android/core/src/main/kotlin/me/kavishdevar/librepods/core/bluetooth/aacp/types/ControlCommand.kt)
 and its [Android device settings](https://github.com/librepods-org/librepods/tree/62216190dcccfea976b1014b362d89d24667c5c1/android/app/src/main/kotlin/me/kavishdevar/librepods/presentation/screens/apple).
+
+## Linux playback controls
+
+**Simulator verified** with a temporary pactl double. Requires PulseAudio
+or PipeWire Pulse and [pactl JSON support](https://man.archlinux.org/man/pactl.1.en).
+All calls require a paired, connected accessory by Bluetooth `address`.
+`get_audio_controls` reads its card and stereo output. `set_audio_codec`
+accepts one exact `codec` ID from that card. `set_balance` accepts an integer
+`balance` from −100 (left) to +100 (right). The methods return the actual
+readback, e.g. `{"codecs":["a2dp-sink","a2dp-sink-aac"],"codec":"a2dp-sink","balance":0}`.
+A generic A2DP profile does not identify the negotiated bitstream codec.
+The codec string is empty outside A2DP. Balance is omitted when the selected
+sink lacks distinct left/right volumes or both levels are zero. Balance
+preserves the peak channel volume, channel order and mute state. There is no
+fallback to the default output. Tests in `internal/audio/controls_test.go`
+exercise unavailable profiles, unrelated devices, reversed channels, mono
+and silent outputs. Live profile changes were not attempted.

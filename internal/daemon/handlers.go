@@ -112,6 +112,7 @@ func (d *Daemon) registerHandlers() {
 	})
 
 	d.registerSpatial(s)
+	d.registerAudioControls(s)
 	s.Handle("set_heart_rate", d.setHeartRate)
 
 	s.Handle("set_device_level", func(ctx context.Context, params json.RawMessage) (any, *ipc.Error) {
@@ -177,10 +178,15 @@ func (d *Daemon) registerHandlers() {
 		default:
 			return nil, &ipc.Error{Code: ipc.CodeBadRequest, Message: "profile must be a2dp or hfp"}
 		}
+		if ierr := d.connectedAudioDevice(p.Address); ierr != nil {
+			return nil, ierr
+		}
+		ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		defer cancel()
 		if err := d.audioCtl.SetProfile(ctx, p.Address, target); err != nil {
 			return nil, &ipc.Error{Code: ipc.CodeNotSupported, Message: err.Error()}
 		}
-		go d.refreshAudioProfile(context.WithoutCancel(ctx), strings.ToUpper(p.Address))
+		go d.refreshAudioProfile(d.rootCtx, strings.ToUpper(p.Address))
 		return nil, nil
 	})
 
