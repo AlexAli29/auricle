@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/AlexAli29/auricle/internal/airpods/aap"
+	"github.com/AlexAli29/auricle/internal/audio"
 	"github.com/AlexAli29/auricle/internal/headtrack"
 	"github.com/AlexAli29/auricle/internal/ipc"
 	"github.com/AlexAli29/auricle/internal/spatial"
@@ -76,6 +77,12 @@ func (d *Daemon) registerSpatial(s *ipc.Server) {
 				return nil, ierr
 			}
 		}
+		if opts.Mode != "off" && opts.Address != "" {
+			opts.Output, err = audio.BlueZSink(ctx, opts.Address)
+			if err != nil {
+				return nil, &ipc.Error{Code: ipc.CodeDeviceNotConnected, Message: err.Error()}
+			}
+		}
 		if err := d.spatial.Configure(ctx, opts); err != nil {
 			d.broadcastState()
 			return nil, &ipc.Error{Code: ipc.CodeInternal, Message: err.Error()}
@@ -99,6 +106,21 @@ func (d *Daemon) registerSpatial(s *ipc.Server) {
 		return d.spatial.Status(), nil
 	})
 
+	s.Handle("spatial_test", func(ctx context.Context, params json.RawMessage) (any, *ipc.Error) {
+		var p struct {
+			Kind string `json:"kind"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, &ipc.Error{Code: ipc.CodeBadRequest, Message: err.Error()}
+		}
+		if p.Kind != "left" && p.Kind != "right" && p.Kind != "demo" && p.Kind != "ab" {
+			return nil, &ipc.Error{Code: ipc.CodeBadRequest, Message: "expected left, right, demo or ab"}
+		}
+		if err := d.spatial.PlayTest(ctx, p.Kind); err != nil {
+			return nil, &ipc.Error{Code: ipc.CodeInternal, Message: err.Error()}
+		}
+		return map[string]string{"kind": p.Kind}, nil
+	})
 	s.Handle("spatial_calibrate", func(_ context.Context, params json.RawMessage) (any, *ipc.Error) {
 		var p struct {
 			Address string `json:"address"`
@@ -130,7 +152,10 @@ func (d *Daemon) registerSpatial(s *ipc.Server) {
 // updateHeadLocked consumes d.mu. Use monotonic arrival intervals, never the
 // age of the last IPC broadcast or a guessed rate derived from tilt axes.
 func (d *Daemon) updateHeadLocked(rt *deviceRuntime, key string, sample [6]int16, raw string, seq uint64, head *aap.HeadSample) {
-	now := time.Now()
+	now := head.ReceivedAt
+	if now.IsZero() {
+		now = time.Now()
+	}
 	if rt.fusion == nil {
 		rt.fusion = headtrack.New(1, headtrack.DefaultYawScale)
 	}
@@ -148,6 +173,7 @@ func (d *Daemon) updateHeadLocked(rt *deviceRuntime, key string, sample [6]int16
 		rt.headAt = time.Time{}
 	}
 	d.mu.Unlock()
+	pose.Calibrated = pose.Calibrated && time.Since(now) < spatial.Idle
 	if pose.Calibrated {
 		d.spatial.PoseFrom(key, pose.Yaw)
 	}
@@ -156,5 +182,6 @@ func (d *Daemon) updateHeadLocked(rt *deviceRuntime, key string, sample [6]int16
 		"pitch": round1(pose.Pitch), "roll": round1(pose.Roll),
 		"yaw": round1(pose.Yaw), "still": pose.Still,
 		"calibrated": pose.Calibrated, "interval_ms": round1(dt * 1000),
+		"sensor_seq": head.Sequence, "yaw_rate": rate, "queue_ms": round1(time.Since(now).Seconds() * 1000),
 	})
 }

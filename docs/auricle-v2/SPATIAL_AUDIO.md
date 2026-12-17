@@ -2,7 +2,7 @@
 
 ## M13 · Session calibration
 
-**Simulator verified.** The existing [captures](../PROTOCOL.md#a-turn-rate-field-does-exist-at-offset-49) include opposite yaw signs in different sessions. They establish correlation with movement, not which bud produced the data. No physical sign measurement was made during this change. Offset 49 LE supplies angular velocity, estimated at 0.193°/s per count. The six accelerometer and auxiliary axes are not a yaw fallback. Angular velocity is integrated using monotonic packet arrival times because an accessory timestamp has not been established.
+**Simulator verified.** The existing [captures](../PROTOCOL.md#a-turn-rate-field-does-exist-at-offset-49) include opposite yaw signs in different sessions. They establish correlation with movement, not which bud produced the data. No physical sign measurement was made during this change. Motion payload offset 26 LE (absolute offset 49 in the original capture only) supplies angular velocity, estimated at 0.193°/s per count. The six accelerometer and auxiliary axes are not a yaw fallback. Angular velocity is integrated using monotonic packet arrival times because an accessory timestamp has not been established.
 
 A deliberate 30–90° left turn and return must produce two opposed integrals, with residual at most half the first excursion. Calibration expires after 30 s if unfinished. A gap above 160 ms or an implausible rate invalidates the sign. The accelerometer basis follows measured sensitivity to pitch on axes 3/4 and roll on axis 5. A 40 ms gravity low-pass rejects impacts outside 0.75–1.25 g. Pitch and roll signs still require physical validation. Yaw bias adapts at rest, followed by exponential recentering after 1.5 s. This is relative tracking.
 
@@ -14,7 +14,7 @@ To reproduce the physical experiment, run `python3 scripts/head-calibrate.py --s
 
 **Integration verified** with a private PipeWire server and the distribution's MIT KEMAR dataset. The previous graph failed before startup on this host with `No such filter: sofalizer`. Even with that filter present, the generator ignored the selected SOFA file and emitted the initial gain matrix as a comment, leaving other directions at unity until a control write. In the raw +30° left response the measured 60 Hz amplitude was about 0.07 versus 3.07 at 3.2 kHz.
 
-The generator now calls [libmysofa](https://github.com/hoene/libmysofa) for a local [SimpleFreeFieldHRIR](https://www.sofaconventions.org/mediawiki/index.php/SimpleFreeFieldHRIR) dataset. Provide `AURICLE_SOFA` or put trusted personal files in `$XDG_DATA_HOME/auricle/sofa` (default `~/.local/share/auricle/sofa`). The daemon sends a profile name, never an arbitrary filename. Derived data stays local. No HRTF data or third-party source is redistributed. Runtime packages are Python 3.10+, libmysofa.so.1, PipeWire with filter-chain and its CLI tools.
+The generator now calls [libmysofa](https://github.com/hoene/libmysofa) for a local [SimpleFreeFieldHRIR](https://www.sofaconventions.org/mediawiki/index.php/SimpleFreeFieldHRIR) dataset. Provide `AURICLE_SOFA` or put trusted personal files in `$XDG_DATA_HOME/auricle/sofa` (default `~/.local/share/auricle/sofa`). IPC accepts a profile name from the discovered collection. Derived data stays local. No HRTF data or third-party source is redistributed. Runtime packages are Python 3.10+, libmysofa.so.1, PipeWire with filter-chain and its CLI tools.
 
 1. Interpolate 24 horizontal directions, at 48 kHz, retaining delay differences between ears. Reject non-finite input, reversed ears, silence or implausible delays. Validate before publishing the bank. Temporary generation and per-profile cache keys prevent partial or stale filters from a different profile.
 2. An offline radix-2 FFT applies one smoothed horizontal diffuse-field magnitude and frontal phase correction per frequency to **both** ears. This preserves interaural phase, with a cosine transition from coherent bass below 100 Hz through 260 Hz. No added reverb. A 128-sample reference offset holds negative relative delays. Each file has headroom for summation. Summed PCM can still exceed full scale on pathological input.
@@ -41,3 +41,19 @@ The generator now calls [libmysofa](https://github.com/hoene/libmysofa) for a lo
 ```
 
 Use the actual connected address. Face forward for start, turn left 30–90° for left and return forward for center. A later center resets the neutral direction. If the primary bud, ear placement or link changes, repeat the round trip. Only a fresh `head.calibrated` event provides a signed yaw. `state.spatial.mode` expresses intent, `active` reports a running graph and `tracking` indicates a fresh pose at snapshot time. The daemon never changes global audio settings.
+
+## M17 · Calibration diagnostics and listening tests
+
+**Implemented** and tested with generated PCM, mocked accessory events and local SOFA data. The updated `scripts/head-calibrate.py` discards the countdown backlog using an IPC request barrier. It filters the selected address, checks both turn directions and reads `yaw_rate` and `interval_ms` from the daemon. Its local scale file calibrates the diagnostic integral only. Production uses the measured default scale, explicit polarity calibration and monotonic packet timestamps taken in the socket reader. `sensor_seq` is shared by sensor services. A sequence gap need not mean a lost motion sample. `queue_ms` measures only reader-to-dispatch delay.
+
+When a device address is supplied, `pw-dump` resolves its BlueZ sink and the generated graph sets [WirePlumber routing properties](https://pipewire.pages.freedesktop.org/wireplumber/policies/linking.html) on its own output stream. If the target disappears, the graph waits for that node instead of following the default speakers. A changed Bluetooth node name can require reselecting the mode. No global route is written. Playing a test requires an active graph with a selected output. Each request opens a short [pw-play](https://docs.pipewire.org/page_man_pw-cat_1.html) stream with a five-second timeout.
+
+```json
+{"id":7,"method":"spatial_test","params":{"kind":"left"}}
+```
+
+- `left` and `right` send tapered PCM directly to one channel of the selected sink.
+- `demo` sends alternating tones through the active spatial graph.
+- `ab` plays the same stereo phrase dry, then at the fixed ±30° directions of the selected HRTF bank. The second example is rendered offline and RMS matched. This does not change gain for other applications or imply equal perceived loudness on all devices.
+
+`go test -race ./internal/{headtrack,spatial,audio,daemon,ipc}`, `go vet` on those packages, Python byte compilation and Ruff passed. A local Unix socket exercise verified that buffered stale readings and readings from a second address are discarded and that calls resume after a collection timeout. No playback was directed to a physical output. Verify signs, comfortable loudness, speech intelligibility, phase and click-free switching on the intended hardware before release.

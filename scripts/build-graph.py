@@ -130,7 +130,9 @@ def tree(names: list[str], ear: str) -> tuple[list[str], list[str], str]:
     return nodes, links, current[0]
 
 
-def build(bank: Path, azimuths: list[int], loglevel: int, layout="stereo") -> str:
+def build(
+    bank: Path, azimuths: list[int], loglevel: int, layout="stereo", target=""
+) -> str:
     channels = LAYOUTS[layout]
     nodes, links = [], []
     sources = {"L": [], "R": []}
@@ -187,10 +189,14 @@ def build(bank: Path, azimuths: list[int], loglevel: int, layout="stereo") -> st
         )
         nodes += [
             f"          {{ type = builtin name = dry{ear} label = mixer control = {{ {dry} }} }}",
-            f"          {{ type = builtin name = align{ear} label = convolver "
-            'config = { filename = "/dirac" delay = 128 blocksize = 128 } }',
-            f"          {{ type = builtin name = blend{ear} label = mixer "
-            'control = { "Gain 1" = 1.0 "Gain 2" = 0.0 "Gain 3" = 0.7071 } }',
+            (
+                f"          {{ type = builtin name = align{ear} label = convolver "
+                'config = { filename = "/dirac" delay = 128 blocksize = 128 } }'
+            ),
+            (
+                f"          {{ type = builtin name = blend{ear} label = mixer "
+                'control = { "Gain 1" = 1.0 "Gain 2" = 0.0 "Gain 3" = 0.7071 } }'
+            ),
         ]
         links += [
             f'          {{ output = "dry{ear}:Out" input = "align{ear}:In" }}',
@@ -206,6 +212,14 @@ def build(bank: Path, azimuths: list[int], loglevel: int, layout="stereo") -> st
                 f'          {{ output = "bass{ear}:Out" input = "blend{ear}:In 3" }}'
             )
 
+    route = []
+    if target:
+        route = [
+            f"          target.object = {json.dumps(target)}",
+            "          node.dont-fallback = true",
+            "          node.follow-default-target = false",
+            "          node.linger = true",
+        ]
     positions = " ".join(ch for ch, _ in channels)
     inputs = " ".join(f'"fan{ch}:In"' for ch, _ in channels)
     return (BASE % {"loglevel": loglevel}) + "\n".join(
@@ -234,6 +248,7 @@ def build(bank: Path, azimuths: list[int], loglevel: int, layout="stereo") -> st
             "        }",
             "        playback.props = {",
             '          node.name    = "auricle_spatial_out"',
+            *route,
             "          node.passive = true",
             "          audio.channels = 2",
             "          audio.position = [ FL FR ]",
@@ -262,6 +277,7 @@ def initial_gain(az: float, speaker_az: float, azimuths: list[int]) -> float:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--target", default="", help="output node name")
     ap.add_argument("--layout", choices=LAYOUTS, default="stereo")
     ap.add_argument("--bank", help="HRIR bank directory")
     ap.add_argument("--out", help="where to write the graph config")
@@ -295,7 +311,7 @@ def main() -> int:
         stride = len(have) // n
         azimuths = have[::stride]
 
-    conf = build(bank, azimuths, args.loglevel, args.layout)
+    conf = build(bank, azimuths, args.loglevel, args.layout, args.target)
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(".tmp")
     tmp.write_text(conf)

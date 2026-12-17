@@ -10,8 +10,8 @@ from __future__ import annotations
 
 import argparse
 import cmath
-import functools
 import ctypes as c
+import functools
 import math
 import os
 import struct
@@ -34,9 +34,9 @@ def find_sofa(explicit: str | None) -> Path:
         if not p.is_file():
             sys.exit(f"no SOFA file at {p}")
         return p
-    for c in SOFA_CANDIDATES:
-        if Path(c).is_file():
-            return Path(c)
+    for candidate in SOFA_CANDIDATES:
+        if Path(candidate).is_file():
+            return Path(candidate)
     sys.exit(
         "no SOFA file found. Install libmysofa's data (Debian/Ubuntu:\n"
         "  sudo apt install libmysofa1\n"

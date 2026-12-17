@@ -22,14 +22,16 @@ import (
 // with nothing steering it, or a virtual sink lingering after the feature was
 // switched off.
 type Controller struct {
-	mu       sync.Mutex
-	op       sync.Mutex
-	step     sync.Mutex
-	opts     Options
-	profiles []string
-	timer    *time.Timer
-	target   float64
-	bank     string
+	mu            sync.Mutex
+	op            sync.Mutex
+	step          sync.Mutex
+	preview       sync.Mutex
+	cancelPreview context.CancelFunc
+	opts          Options
+	profiles      []string
+	timer         *time.Timer
+	target        float64
+	bank          string
 
 	log     *slog.Logger
 	runner  *Runner
@@ -99,8 +101,11 @@ func (c *Controller) Enabled() bool {
 func (c *Controller) Active() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.enabled && c.runner != nil && c.runner.Running() &&
-		c.steerer != nil && c.steerer.Enabled()
+	return c.activeLocked()
+}
+
+func (c *Controller) activeLocked() bool {
+	return c.enabled && c.runner != nil && c.runner.Running() && c.steerer != nil && c.steerer.Enabled()
 }
 
 // SinkName is the PipeWire node name of the virtual output the renderer
@@ -111,6 +116,7 @@ const SinkName = "auricle_spatial"
 type Options struct {
 	Mode      string `json:"mode"`
 	Address   string `json:"address,omitempty"`
+	Output    string `json:"-"`
 	Layout    string `json:"layout"`
 	HRTF      string `json:"hrtf"`
 	Intensity int    `json:"intensity"`
@@ -164,8 +170,12 @@ func (c *Controller) Configure(ctx context.Context, opts Options) error {
 		c.disable(opts)
 		return nil
 	}
-	if current.Layout == opts.Layout && current.HRTF == opts.HRTF && c.Active() {
+	if current.Layout == opts.Layout && current.HRTF == opts.HRTF && current.Output == opts.Output && c.Active() {
 		if err := steerer.Mix(opts.Intensity, opts.Layout); err != nil {
+			c.mu.Lock()
+			c.unavail = err
+			c.mu.Unlock()
+			c.teardown()
 			return err
 		}
 		c.mu.Lock()
@@ -181,7 +191,7 @@ func (c *Controller) Configure(ctx context.Context, opts Options) error {
 
 	paths, err := DefaultPaths()
 	if err == nil {
-		err = provision(ctx, paths, opts.HRTF, opts.Layout)
+		err = provision(ctx, paths, opts.HRTF, opts.Layout, opts.Output)
 	}
 	if err != nil && c.Active() {
 		return err
@@ -272,6 +282,9 @@ func (c *Controller) teardown() {
 	c.mu.Lock()
 	steerer, runner := c.steerer, c.runner
 	c.steerer, c.runner = nil, nil
+	if c.cancelPreview != nil {
+		c.cancelPreview()
+	}
 	if c.timer != nil {
 		c.timer.Stop()
 		c.timer = nil
@@ -301,7 +314,7 @@ func (c *Controller) Pose(yaw float64) { c.PoseFrom("", yaw) }
 func (c *Controller) PoseFrom(address string, yaw float64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.enabled || c.steerer == nil || c.opts.Mode != "tracked" || address != c.opts.Address || math.IsNaN(yaw) || math.IsInf(yaw, 0) {
+	if !c.enabled || c.unavail != nil || c.steerer == nil || c.opts.Mode != "tracked" || address != c.opts.Address || math.IsNaN(yaw) || math.IsInf(yaw, 0) {
 		return
 	}
 	c.lastPose = time.Now()
@@ -343,6 +356,8 @@ func (c *Controller) Tick() {
 	if err != nil {
 		c.unavail = err
 		c.log.Warn("spatial steering failed", "err", err)
+		// A new Configure may replace the graph before cleanup runs.
+		go c.retireFailed(st)
 		return
 	}
 	if last != c.lastPose || target != c.target {
@@ -352,6 +367,17 @@ func (c *Controller) Tick() {
 		c.scheduleLocked(10 * time.Millisecond)
 	} else if !last.IsZero() {
 		c.scheduleLocked(Idle - time.Since(last))
+	}
+}
+
+func (c *Controller) retireFailed(st *Steerer) {
+	c.op.Lock()
+	defer c.op.Unlock()
+	c.mu.Lock()
+	retire := c.steerer == st
+	c.mu.Unlock()
+	if retire {
+		c.teardown()
 	}
 }
 
@@ -371,12 +397,11 @@ func (c *Controller) SetSign(sign int) {
 // Recentre makes the wearer's current heading the new forward direction.
 func (c *Controller) Recentre() {
 	c.mu.Lock()
-	steerer := c.steerer
-	c.mu.Unlock()
-	if steerer != nil {
-		if err := steerer.Recentre(); err != nil {
-			c.log.Debug("recentring spatial stage", "err", err)
-		}
+	defer c.mu.Unlock()
+	if c.steerer != nil {
+		c.lastPose = time.Time{}
+		c.target = 0
+		c.scheduleLocked(0)
 	}
 }
 
@@ -399,13 +424,14 @@ func (c *Controller) Status() Status {
 	err := c.Available()
 	c.mu.Lock()
 	s := Status{Options: c.opts, Enabled: c.enabled, Profiles: append([]string{}, c.profiles...)}
-	s.Active = c.enabled && c.runner != nil && c.runner.Running() && c.steerer != nil && c.steerer.Enabled()
+	s.Active = c.activeLocked()
+	// Runtime failures can be retried, including with another profile.
+	s.Available = c.prereqErr == nil
 	s.Tracking = s.Active && c.opts.Mode == "tracked" && time.Since(c.lastPose) < Idle
 	c.mu.Unlock()
 	if s.Active {
 		s.Sink = SinkName
 	}
-	s.Available = err == nil
 	if err != nil {
 		var missing *Missing
 		if errors.As(err, &missing) {

@@ -9,8 +9,8 @@ Run this in a terminal — it walks you through what to do:
     python3 scripts/head-calibrate.py --hold    # absolute-vs-rate diagnostic
     python3 scripts/head-calibrate.py --calibrate  # per-axis response table
 
-Head tracking is enabled for the duration and switched off on exit. It costs
-accessory battery, so it is not left running.
+The tool requests tracking for the duration of the test unless the active
+renderer owns the request. Firmware may ignore the stop command.
 
 Why this exists: the six axes the earbuds stream are raw sensor counts with
 no documented meaning. Holding the head in known orientations and seeing
@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import socket
 import sys
@@ -40,65 +41,69 @@ class Daemon:
         self.sock = socket.socket(socket.AF_UNIX)
         self.sock.settimeout(10)
         self.sock.connect(socket_path())
-        self.f = self.sock.makefile("rwb")
+        self.buffer = bytearray()
+        self.address = None
         self._id = 0
+
+    def message(self, end: float) -> dict | None:
+        while b"\n" not in self.buffer:
+            timeout = end - time.monotonic()
+            if timeout <= 0:
+                return None
+            self.sock.settimeout(timeout)
+            try:
+                data = self.sock.recv(65536)
+            except TimeoutError:
+                return None
+            if not data:
+                raise RuntimeError("daemon closed connection")
+            self.buffer.extend(data)
+            if len(self.buffer) > 2**20:
+                raise RuntimeError("IPC line too long")
+        line, _, self.buffer = self.buffer.partition(b"\n")
+        return json.loads(line)
 
     def call(self, method: str, params: dict | None = None) -> dict:
         self._id += 1
         req = {"id": self._id, "method": method}
         if params:
             req["params"] = params
-        self.f.write(json.dumps(req).encode() + b"\n")
-        self.f.flush()
-        for line in self.f:
-            msg = json.loads(line)
+        self.sock.settimeout(10)
+        self.sock.sendall(json.dumps(req).encode() + b"\n")
+        deadline = time.monotonic() + 10
+        while (msg := self.message(deadline)) is not None:
             if msg.get("id") == self._id:
                 if msg.get("error"):
                     raise RuntimeError(msg["error"].get("message", "call failed"))
                 return msg.get("result") or {}
-        raise RuntimeError("daemon closed the connection")
+        raise RuntimeError(f"timeout calling {method}")
 
     def connected_address(self) -> str:
-        for d in self.call("get_state").get("devices", []):
-            if d.get("connected") and d.get("aap_connected"):
-                return d["address"]
-        raise SystemExit("no connected earbuds with an active control channel")
+        state = self.call("get_state")
+        devices = [d["address"] for d in state.get("devices", [])
+                   if d.get("connected") and d.get("aap_connected")]
+        if len(devices) != 1:
+            raise SystemExit("connect exactly one accessory for calibration")
+        self.address = devices[0]
+        self.tracking = state.get("spatial", {}).get("mode") == "tracked"
+        return self.address
+
+    def events(self, seconds: float):
+        """Discard countdown backlog and collect only the selected stream."""
+        self.call("ping")
+        end = time.monotonic() + seconds
+        while (msg := self.message(end)) is not None:
+            if msg.get("event") == "head" and msg["data"]["address"] == self.address:
+                yield msg["data"]
 
     def samples(self, seconds: float):
-        """Yield head samples for a period."""
-        end = time.time() + seconds
-        self.sock.settimeout(0.5)
-        while time.time() < end:
-            try:
-                line = self.f.readline()
-            except socket.timeout:
-                continue
-            if not line:
-                return
-            try:
-                msg = json.loads(line)
-            except ValueError:
-                continue
-            if msg.get("event") == "head":
-                yield msg["data"]["axes"]
+        for event in self.events(seconds):
+            yield event["axes"]
 
     def raw_samples(self, seconds: float):
-        """Yield whole frames as hex, for decoding experiments."""
-        end = time.time() + seconds
-        self.sock.settimeout(0.5)
-        while time.time() < end:
-            try:
-                line = self.f.readline()
-            except socket.timeout:
-                continue
-            if not line:
-                return
-            try:
-                msg = json.loads(line)
-            except ValueError:
-                continue
-            if msg.get("event") == "head" and msg["data"].get("raw"):
-                yield msg["data"]["raw"]
+        for event in self.events(seconds):
+            if event.get("raw"):
+                yield event["raw"]
 
 
 def live(d: Daemon) -> int:
@@ -108,7 +113,7 @@ def live(d: Daemon) -> int:
     count = 0
     for axes in d.samples(3600):
         count += 1
-        now = time.time()
+        now = time.monotonic()
         if now - last < 0.1:      # readable refresh rate
             continue
         last = now
@@ -219,8 +224,8 @@ def hold(d: Daemon) -> int:
 def scan(d: Daemon) -> int:
     """Search the whole sensor frame for a heading sensor.
 
-    Only 12 of the frame's 58 payload bytes are identified, and none of them
-    carry yaw. A gyroscope or quaternion could be present in another
+    Treat absolute offsets as exploratory: packet headers vary with sequence.
+    A gyroscope or quaternion could be present in another
     encoding — 32-bit integers or floats would be invisible to a 16-bit
     scan. This tries several interpretations of every offset and looks for
     the one signature that matters: strong response to TURNING, weak
@@ -261,9 +266,9 @@ def scan(d: Daemon) -> int:
                 return None
             try:
                 v = fn(f, off)
-            except Exception:
+            except struct.error:
                 return None
-            if v != v or abs(v) > 1e12:      # NaN / absurd -> not a number field
+            if not math.isfinite(v) or abs(v) > 1e12:      # NaN / absurd -> not a number field
                 return None
             vals.append(float(v))
         if not vals:
@@ -387,13 +392,11 @@ def probe(d: Daemon, offset: int) -> int:
     return 0
 
 
-YAW_OFFSET = 49  # the turn-rate field; see docs/PROTOCOL.md
-
-
-def yaw_rate(frame_hex: str) -> int:
-    import struct
-    b = bytes.fromhex(frame_hex)
-    return struct.unpack_from("<h", b, YAW_OFFSET)[0]
+def yaw_rate(event: dict) -> int:
+    """Rate decoded relative to the motion payload, after the varint header."""
+    if "yaw_rate" not in event:
+        raise RuntimeError("this calibration tool requires auricled v2 sensor events")
+    return event["yaw_rate"]
 
 
 def scale_setup(d: Daemon, turns: int = 6) -> int:
@@ -406,7 +409,7 @@ def scale_setup(d: Daemon, turns: int = 6) -> int:
     """
     countdown("First: sit STILL, looking straight ahead")
     print("  >>> Hold still", flush=True)
-    rest = [yaw_rate(r) for r in d.raw_samples(5)]
+    rest = [yaw_rate(r) for r in d.events(5)]
     if len(rest) < 20:
         print("      no frames — is head tracking working?")
         return 1
@@ -427,11 +430,11 @@ def scale_setup(d: Daemon, turns: int = 6) -> int:
         countdown(f"Face straight ahead, then turn {direction} 90°")
         print(f"  >>> Turn {direction} 90° smoothly, then STOP", flush=True)
         total, started, still_for = 0.0, False, 0.0
-        prev = time.time()
-        for r in d.raw_samples(10):
-            now = time.time()
-            dt = min(max(now - prev, 0.001), 0.5)
-            prev = now
+        for r in d.events(10):
+            dt = r["interval_ms"] / 1000
+            if not 0 < dt <= 0.16:
+                started = False
+                break
             v = yaw_rate(r) - bias
             if abs(v) > threshold:
                 started, still_for = True, 0.0
@@ -460,7 +463,7 @@ def scale_setup(d: Daemon, turns: int = 6) -> int:
     rights = [v for d, v in integrals if d == "RIGHT"]
     def one_sign(vals):
         return not vals or all(v > 0 for v in vals) or all(v < 0 for v in vals)
-    signs_ok = one_sign(lefts) and one_sign(rights)
+    signs_ok = bool(lefts and rights) and one_sign(lefts) and one_sign(rights)
     if lefts and rights:
         signs_ok = signs_ok and (lefts[0] > 0) != (rights[0] > 0)
 
@@ -487,7 +490,7 @@ def scale_setup(d: Daemon, turns: int = 6) -> int:
         print("\n  Turns still disagree too much; try again, turning to the")
         print("  same landmark each time. Nothing saved.")
         return 1
-    save_config({"yaw_offset": YAW_OFFSET, "yaw_scale": round(scale, 5),
+    save_config({"yaw_payload_offset": 26, "yaw_scale": round(scale, 5),
                  "turns": len(integrals),
                  "measured_at": time.strftime("%Y-%m-%d %H:%M:%S")})
     return 0
@@ -502,7 +505,7 @@ def load_config() -> dict | None:
     try:
         with open(config_path()) as fh:
             cfg = json.load(fh)
-        if isinstance(cfg.get("yaw_axis"), int) and cfg.get("yaw_scale"):
+        if cfg.get("yaw_payload_offset") == 26 and cfg.get("yaw_scale"):
             return cfg
     except (OSError, ValueError):
         pass
@@ -524,136 +527,23 @@ def countdown(message: str, seconds: int = 3) -> None:
     print("\r" + " " * 70 + "\r", end="")
 
 
-def collect(d: Daemon, seconds: float) -> list:
-    return list(d.samples(seconds))
-
-
-def measure_turn(d: Daemon, axis: int, bias: float, degrees: float,
-                 direction: str) -> float | None:
-    """Integrate the rate axis across one deliberate turn.
-
-    Movement is detected rather than timed, so you can turn at your own
-    pace: integration starts when the head begins moving and stops once it
-    has been still again for a moment.
-    """
-    print(f"  >>> Turn your head {direction} about {degrees:.0f}° "
-          f"— smoothly — then STOP and hold still", flush=True)
-    total = 0.0
-    started = False
-    still_for = 0.0
-    prev = time.time()
-    deadline = time.time() + 12
-    for axes in d.samples(12):
-        now = time.time()
-        dt = min(max(now - prev, 0.001), 0.5)
-        prev = now
-        rate = axes[axis] - bias
-        moving = abs(rate) > 25
-        if moving:
-            started = True
-            still_for = 0.0
-            total += rate * dt
-        elif started:
-            still_for += dt
-            if still_for > 0.8:
-                break
-        if now > deadline:
-            break
-    if not started or abs(total) < 1:
-        print("      no clear movement detected")
-        return None
-    print(f"      integrated {total:+.0f} count-seconds")
-    return total
-
-
-class Fusion:
-    """Mirror of internal/headtrack, for validating it against real heads.
-
-    Tilt comes from gravity and is absolute. Heading is integrated from the
-    rate axes, so it drifts and is pulled back to centre while still.
-    """
-
-    STILL_RATE = 120.0  # the turn-rate field is noisier than a clean gyro
-    STILL_HOLD = 1.5
-    RECENTER_PER_S = 0.35
-    BIAS_BLEND = 0.02
-
-    def __init__(self, yaw_scale: float = 0.193) -> None:
-        self.yaw_scale = yaw_scale
-        self.ref = None
-        self.yaw = 0.0
-        self.bias = 0.0
-        self.still_for = 0.0
-
-    def recenter(self) -> None:
-        self.ref = None
-        self.yaw = 0.0
-
-    def update(self, axes, yaw_rate, dt=0.04):
-        import math
-        g = axes[3:6]
-        n = math.sqrt(sum(v * v for v in g)) or 1.0
-        g = [v / n for v in g]
-        if self.ref is None:
-            seed = [0.0, 0.0, 1.0]
-            if abs(sum(a * b for a, b in zip(seed, g))) > 0.9:
-                seed = [1.0, 0.0, 0.0]
-
-            def cross(a, b):
-                return [a[1] * b[2] - a[2] * b[1],
-                        a[2] * b[0] - a[0] * b[2],
-                        a[0] * b[1] - a[1] * b[0]]
-
-            def unit(v):
-                m = math.sqrt(sum(x * x for x in v)) or 1.0
-                return [x / m for x in v]
-
-            self.ref = g
-            self.east = unit(cross(g, seed))
-            self.north = unit(cross(g, self.east))
-
-        # Stillness comes from the turn rate itself: the decoded axes carry
-        # no rotation signal and cannot tell whether the head is moving.
-        rate = yaw_rate - self.bias
-        still = abs(rate) < self.STILL_RATE
-        if still:
-            self.still_for += dt
-            self.bias += (yaw_rate - self.bias) * self.BIAS_BLEND
-        else:
-            self.still_for = 0.0
-            self.yaw += rate * self.yaw_scale * dt
-        if still and self.still_for > self.STILL_HOLD:
-            self.yaw *= max(0.0, 1 - self.RECENTER_PER_S * dt)
-
-        def ang(basis):
-            d = max(-1.0, min(1.0, sum(a * b for a, b in zip(g, basis))))
-            return math.degrees(math.asin(d))
-
-        return ang(self.north), ang(self.east), self.yaw, still
-
-
 def orientation(d: Daemon, yaw_scale: float) -> int:
-    import struct
-    print("Live orientation — Ctrl+C to stop.")
-    print("Tilt is absolute (gravity). Heading is integrated from the")
-    print("turn-rate field, so it drifts and eases back to centre when you")
-    print("hold still.\n")
-    f = Fusion(yaw_scale=yaw_scale)
-    last = 0.0
-    prev = time.time()
-    for raw in d.raw_samples(3600):
-        frame = bytes.fromhex(raw)
-        axes = list(struct.unpack_from("<6h", frame, 61))
-        rate = struct.unpack_from("<h", frame, YAW_OFFSET)[0]
-        now = time.time()
-        pitch, roll, yaw, still = f.update(
-            axes, rate, min(max(now - prev, 0.001), 1))
-        prev = now
+    print("Live orientation from auricled. Local yaw is an independent raw-sign integral.")
+    print("Use spatial calibration to establish the displayed daemon yaw direction.")
+    yaw, last = 0.0, 0.0
+    for event in d.events(3600):
+        dt = event["interval_ms"] / 1000
+        if not 0 < dt <= 0.16:
+            yaw = 0.0
+        else:
+            yaw += yaw_rate(event) * yaw_scale * dt
+        now = time.monotonic()
         if now - last < 0.08:
             continue
         last = now
-        print(f"\r  pitch {pitch:7.1f}°   roll {roll:7.1f}°   "
-              f"heading {yaw:7.1f}°   {'still ' if still else 'moving'}",
+        heading = f"{event['yaw']:7.1f}°" if event["calibrated"] else "unsigned"
+        print(f"\r  pitch {event['pitch']:7.1f}°   roll {event['roll']:7.1f}°   "
+              f"heading {heading}  raw integral {yaw:7.1f}°  dt {event['interval_ms']:.1f} ms   ",
               end="", flush=True)
     return 0
 
@@ -679,7 +569,8 @@ def main() -> int:
 
     d = Daemon()
     address = d.connected_address()
-    d.call("set_head_tracking", {"address": address, "enabled": True})
+    if not d.tracking:
+        d.call("set_head_tracking", {"address": address, "enabled": True})
     try:
         if args.scale:
             return scale_setup(d)
@@ -697,7 +588,7 @@ def main() -> int:
         # Default: get the user to a working readout without them having to
         # know which axis or scale to pass. Calibrate once, then show it.
         cfg = None if args.setup else load_config()
-        if cfg is None or not cfg.get("yaw_offset"):
+        if cfg is None or not cfg.get("yaw_payload_offset"):
             print("No calibration yet — measuring the turn-rate scale.\n")
             if scale_setup(d) != 0:
                 return 1
@@ -705,7 +596,7 @@ def main() -> int:
             countdown("Calibrated — starting the live view", 2)
         else:
             print(f"using saved calibration: {cfg['yaw_scale']} deg/s per "
-                  f"count at offset {cfg['yaw_offset']}")
+                  f"count at payload offset {cfg['yaw_payload_offset']}")
             print("(re-run with --setup to measure again)\n")
         scale = args.yaw_scale or cfg.get("yaw_scale", 0.193)
         return orientation(d, scale)
@@ -713,11 +604,10 @@ def main() -> int:
         print()
         return 0
     finally:
-        try:
+        if not d.tracking:
             d.call("set_head_tracking", {"address": address, "enabled": False})
             print("head tracking disabled")
-        except Exception:
-            pass
+        d.sock.close()
 
 
 if __name__ == "__main__":
