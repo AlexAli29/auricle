@@ -174,7 +174,23 @@ func New(log *slog.Logger, store *settings.Store) (*Daemon, error) {
 	}
 	d.server = ipc.NewServer(log, func() any { return d.fullState() })
 	d.registerHandlers()
+	var quick func()
+	if path, err := exec.LookPath(branding.DesktopPath()); err == nil {
+		quick = func() {
+			cmd := exec.Command(path, "--quick")
+			if err := cmd.Start(); err != nil {
+				log.Warn("cannot open quick controls", "err", err)
+				return
+			}
+			go func() {
+				if err := cmd.Wait(); err != nil {
+					log.Warn("quick controls exited", "err", err)
+				}
+			}()
+		}
+	}
 	d.tray = tray.New(log, tray.Callbacks{
+		OnQuick:     quick,
 		OnOpen:      d.openUI,
 		OnNoiseMode: d.trayNoiseMode,
 		OnQuit:      func() { d.stop() },

@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 
 	"github.com/AlexAli29/auricle/internal/ipc"
@@ -36,16 +35,6 @@ func (a *agent) publish(bus *dbus.Conn) error {
 		return errors.New("desktop agent already running")
 	}
 	return nil
-}
-
-func desktopPath() string {
-	if self, err := os.Executable(); err == nil {
-		path := filepath.Join(filepath.Dir(self), "auricle-desktop")
-		if _, err := exec.LookPath(path); err == nil {
-			return path
-		}
-	}
-	return "auricle-desktop"
 }
 
 func (a *agent) launch(args ...string) *dbus.Error {

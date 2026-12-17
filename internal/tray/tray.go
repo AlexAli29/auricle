@@ -26,6 +26,7 @@ type Status struct {
 
 // Callbacks connect tray interactions to the daemon.
 type Callbacks struct {
+	OnQuick     func()            // nil when the optional desktop client is absent
 	OnOpen      func()            // "Open …" clicked or icon activated
 	OnNoiseMode func(mode string) // listening mode selected
 	OnQuit      func()            // "Quit" clicked
@@ -42,6 +43,7 @@ type Tray struct {
 	ready    bool
 	status   Status
 
+	quickClicks <-chan struct{}
 	itemOpen    *systray.MenuItem
 	itemStatus  *systray.MenuItem
 	itemBattery *systray.MenuItem
@@ -87,6 +89,9 @@ func (t *Tray) onReady(ctx context.Context) {
 
 	t.mu.Lock()
 	t.itemOpen = systray.AddMenuItem("Open "+branding.ProductName, "Show the main window")
+	if t.cb.OnQuick != nil {
+		t.quickClicks = systray.AddMenuItem("Quick Controls", "Open the compact panel").ClickedCh
+	}
 	systray.AddSeparator()
 	t.itemStatus = systray.AddMenuItem("No earbuds connected", "")
 	t.itemStatus.Disable()
@@ -117,6 +122,8 @@ func (t *Tray) clickLoop(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-t.quickClicks:
+			t.cb.OnQuick()
 		case <-t.itemOpen.ClickedCh:
 			if t.cb.OnOpen != nil {
 				t.cb.OnOpen()

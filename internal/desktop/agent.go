@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/AlexAli29/auricle/internal/branding"
 	"github.com/AlexAli29/auricle/internal/ipc"
 	"github.com/godbus/dbus/v5"
 )
@@ -151,7 +152,7 @@ func Run(parent context.Context) error {
 		return err
 	}
 	defer bus.Close()
-	a := &agent{ctx: ctx, desktop: desktopPath()}
+	a := &agent{ctx: ctx, desktop: branding.DesktopPath()}
 	if err := a.publish(bus); err != nil {
 		return err
 	}
