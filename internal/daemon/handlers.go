@@ -72,6 +72,9 @@ func (d *Daemon) registerHandlers() {
 		if ierr != nil {
 			return nil, ierr
 		}
+		if !d.supportsModes(p.Address, client, 1<<(mode-1)) {
+			return nil, &ipc.Error{Code: ipc.CodeNotSupported, Message: "listening mode unavailable"}
+		}
 		if err := client.SetNoiseMode(mode); err != nil {
 			return nil, &ipc.Error{Code: ipc.CodeInternal, Message: err.Error()}
 		}
@@ -136,6 +139,9 @@ func (d *Daemon) registerHandlers() {
 		client, ierr := d.reportedSetting(p.Address, p.Key)
 		if ierr != nil {
 			return nil, ierr
+		}
+		if identifier == aap.SettingListeningModes && !d.supportsModes(p.Address, client, *p.Value) {
+			return nil, &ipc.Error{Code: ipc.CodeNotSupported, Message: "cycle includes an unavailable listening mode"}
 		}
 		if err := client.SetLevelSetting(identifier, *p.Value); err != nil {
 			return nil, &ipc.Error{Code: ipc.CodeInternal, Message: err.Error()}
@@ -215,6 +221,20 @@ func (d *Daemon) registerHandlers() {
 		checks := diagnostics.Run(ctx, d.deviceChecks())
 		return map[string]any{"checks": checks}, nil
 	})
+}
+
+// A mode's cycle-mask bit is one less than its one-based AAP identifier.
+func (rt *deviceRuntime) supportsModes(mask int) bool {
+	return rt.model.Caps.NoiseControl &&
+		(mask&1 == 0 || rt.settings["allow_off"] != "off") &&
+		(mask&8 == 0 || rt.model.Caps.AdaptiveMode)
+}
+
+func (d *Daemon) supportsModes(address string, client *aap.Client, mask int) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	rt := d.devices[strings.ToUpper(address)]
+	return rt != nil && rt.aapClient == client && rt.supportsModes(mask)
 }
 
 // Only enable settings reported on this control channel. A successful write

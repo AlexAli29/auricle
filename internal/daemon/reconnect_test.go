@@ -59,3 +59,24 @@ func TestAutoConnectIsBoundedAndRespectsManualDisconnect(t *testing.T) {
 		t.Error("stale device after lost removal")
 	}
 }
+
+func TestModeGatesApplyToIndividualAndCycleWrites(t *testing.T) {
+	rt := deviceRuntime{settings: map[string]string{"allow_off": "off"}}
+	if rt.supportsModes(2) {
+		t.Fatal("ANC on unsupported hardware")
+	}
+	rt.model.Caps.NoiseControl = true
+	for _, mask := range []int{1, 8, 2 | 1, 2 | 8, 15} {
+		if rt.supportsModes(mask) {
+			t.Fatalf("accepted unsupported mask %d", mask)
+		}
+	}
+	if !rt.supportsModes(2 | 4) {
+		t.Fatal("rejected ANC and transparency")
+	}
+	rt.model.Caps.AdaptiveMode = true
+	rt.settings["allow_off"] = "on"
+	if !rt.supportsModes(15) {
+		t.Fatal("rejected supported cycle")
+	}
+}

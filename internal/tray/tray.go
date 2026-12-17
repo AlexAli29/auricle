@@ -22,6 +22,7 @@ type Status struct {
 	NoiseMode    string // off | anc | transparency | adaptive | unknown
 	NoiseControl bool   // device supports listening modes
 	AdaptiveMode bool
+	OffMode      bool
 }
 
 // Callbacks connect tray interactions to the daemon.
@@ -188,7 +189,7 @@ func (t *Tray) render(s Status) {
 		switch {
 		case !s.Connected || !s.NoiseControl:
 			item.Hide()
-		case key == "adaptive" && !s.AdaptiveMode:
+		case key == "adaptive" && !s.AdaptiveMode || key == "off" && !s.OffMode:
 			item.Hide()
 		default:
 			item.Show()

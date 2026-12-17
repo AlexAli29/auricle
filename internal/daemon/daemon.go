@@ -858,7 +858,7 @@ func (d *Daemon) trayNoiseMode(mode string) {
 	// devices, "first with a client" may not be the one shown.
 	d.mu.Lock()
 	var client *aap.Client
-	if rt := d.devices[d.trayKey]; rt != nil {
+	if rt := d.devices[d.trayKey]; rt != nil && rt.supportsModes(1<<(m-1)) {
 		client = rt.aapClient
 	}
 	d.mu.Unlock()
@@ -898,8 +898,9 @@ func (d *Daemon) refreshTray() {
 		st.DeviceName = displayName(rt.bt)
 		st.BatteryLine = batteryLine(rt.battery)
 		st.NoiseMode = rt.noiseMode.String()
-		st.NoiseControl = rt.model.Caps.NoiseControl
-		st.AdaptiveMode = rt.model.Caps.AdaptiveMode
+		st.NoiseControl = rt.aapConnected && rt.model.Caps.NoiseControl
+		st.AdaptiveMode = rt.supportsModes(8)
+		st.OffMode = rt.supportsModes(1)
 	}
 	d.mu.Unlock()
 	d.tray.Update(st)
