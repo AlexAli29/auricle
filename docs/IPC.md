@@ -1,190 +1,190 @@
 # Auricle IPC protocol
 
-Contract between the `auricled` daemon and any frontend (the GTK UI, `auricle-cli`,
-scripts). Version 1.
+The Go service `auricled` serves the GTK 0.x client, the GPUI desktop client,
+the desktop agent and local tools through the same version 1 transport.
+Clients should ignore unfamiliar fields and events. Older daemons can return
+`unknown_method` for newer calls.
 
-## Transport
+## Transport and framing
 
-- Unix domain stream socket at `$XDG_RUNTIME_DIR/auricle/ipc.sock`
-  (fallback `/run/user/$UID/auricle/ipc.sock`). Mode `0600`, directory `0700`.
-- Newline-delimited JSON: exactly one JSON object per line, UTF-8, `\n` terminated.
-- Any number of concurrent clients. The daemon never blocks on a slow client
-  (per-client buffered writer; a client that falls hopelessly behind is dropped).
+Connect to the Unix stream socket `$XDG_RUNTIME_DIR/auricle/ipc.sock`
+(fallback `/run/user/$UID/auricle/ipc.sock`). The directory is private and
+the socket mode is 0600. Send one UTF-8 JSON object per line, terminated by
+a newline. Request IDs are signed 64-bit integers. Responses echo the ID
+and contain either `result` or `error`. A write returning `{}` acknowledges
+submission. Check the next device report to confirm a hardware change.
 
-## Framing
-
-Client → server (request):
-
-```json
-{"id": 7, "method": "set_noise_mode", "params": {"address": "F4:33:B7:2C:CE:20", "mode": "anc"}}
+```jsonl
+{"id":7,"method":"set_noise_mode","params":{"address":"AA:BB:CC:DD:EE:FF","mode":"anc"}}
+{"id":7,"result":{}}
+{"id":8,"error":{"code":"device_not_connected","message":"connect the device first"}}
 ```
 
-Server → client (response — always carries the request's `id`):
+Errors use `bad_request`, `unknown_method`, `device_not_found`,
+`device_not_connected`, `not_supported` or `internal`. Each client has a
+bounded outbox. A lagging client can be disconnected. Reconnect for a
+fresh state and never automatically replay pending writes or workouts.
 
-```json
-{"id": 7, "result": {}}
-{"id": 7, "error": {"code": "device_not_connected", "message": "…human readable…"}}
-```
+Events have `event` and `data` fields and no ID. They can precede or
+interleave with responses. The first message is a `state` snapshot.
+Fetch `get_settings` separately on each connection.
 
-Server → client (unsolicited event — no `id`):
-
-```json
-{"event": "state", "data": { …FullState… }}
-```
-
-Immediately after a client connects, the daemon pushes one `state` event, so a
-frontend never has to poll. Every subsequent change to any device or setting
-re-broadcasts the full state. State objects are small; full-state broadcast keeps
-clients trivially correct.
-
-Event kinds:
-
-| event | data | when |
-|---|---|---|
-| `state` | FullState | on connect and on every device/state change |
-| `settings` | Settings | after any successful settings update |
-| `error` | `{"message": "…"}` | an async operation (e.g. connect_device) failed; show a toast |
-| `head` | `{"address", "seq", "axes": [6 ints]}` | ~25 Hz while head tracking is enabled. Raw sensor counts — units and axis order are not yet established (see docs/PROTOCOL.md). Sent as its own event so the full state is not rebroadcast 25×/s. |
+| Event | Data and delivery |
+|---|---|
+| `state` | FullState on connection and when a new snapshot differs |
+| `settings` | Settings after a successful preference update |
+| `error` | Object with `message` when an asynchronous connection request fails |
+| `head` | Motion only. Includes `address`, per-device `seq`, shared `sensor_seq`, six raw `axes`, hex `raw`, `yaw_rate`, `interval_ms`, `queue_ms`, `pitch`, `roll`, `yaw`, `still` and `calibrated`. Only trust signed yaw on fresh calibrated samples. The sensor can stream independently of the toggle. |
+| `heart_rate` | Private to the socket owning a workout. Includes `address`, `bpm`, `quality` and host Unix `timestamp_ms`. No BPM in shared state. |
 
 ## Methods
 
-| method | params | result |
-|---|---|---|
-| `ping` | — | `{"version": "0.1.0"}` |
-| `get_state` | — | FullState |
-| `get_settings` | — | Settings |
-| `set_settings` | partial Settings object (only keys to change) | full updated Settings |
-| `set_noise_mode` | `{"address", "mode"}` mode ∈ `off, anc, transparency, adaptive` | `{}` |
-| `set_conversation_awareness` | `{"address", "enabled"}` | `{}` (alias for `set_device_setting`) |
-| `set_device_setting` | `{"address", "key", "enabled"}` key ∈ `ear_detection, one_bud_anc, volume_swipe, adaptive_volume, conversation_awareness` | `{}` |
-| `set_device_level` | `{"address", "key", "value"}` key ∈ `tone_volume`, value 0–100 | `{}` |
-| `set_head_tracking` | `{"address", "enabled"}` — starts/stops the ~25 Hz sensor stream | `{"enabled": true}` |
-| `connect_device` | `{"address"}` | `{}` (completion is signalled via state events) |
-| `disconnect_device` | `{"address"}` | `{}` |
-| `set_audio_profile` | `{"address", "profile"}` profile ∈ `a2dp, hfp` | `{}` |
-| `rename_device` | `{"address", "name"}` | `{}` |
-| `get_diagnostics` | — | `{"checks": [Check…]}` (runs fresh checks; may take ~1 s) |
+Parameter names below form the request's `params` object. Use a paired
+device's Bluetooth address from the current snapshot.
 
-Error codes: `bad_request`, `unknown_method`, `device_not_found`,
-`device_not_connected`, `not_supported`, `internal`.
+| Method | Parameters | Result |
+|---|---|---|
+| `ping` | none | Object with daemon `version` |
+| `get_state` | none | FullState |
+| `get_settings` | none | Settings |
+| `set_settings` | partial Settings object | Updated Settings |
+| `connect_device`, `disconnect_device` | address | `{}`, progress via state |
+| `rename_device` | address, name (1–64 UTF-8 bytes) | `{}` |
+| `set_noise_mode` | address, mode (off, anc, transparency, adaptive) | `{}` |
+| `set_conversation_awareness` | address, enabled | `{}`, legacy alias |
+| `set_device_setting` | address, key from settings, enabled boolean | `{}` |
+| `set_device_level` | address, key from levels, value integer | `{}` |
+| `set_audio_profile` | address, profile (a2dp or hfp) | `{}` |
+| `get_audio_controls` | address | AudioControls |
+| `set_audio_codec` | address, codec from codecs | AudioControls |
+| `set_balance` | address, balance integer −100 through +100 | AudioControls |
+| `set_head_tracking` | address, enabled boolean | Requested `enabled` value. Firmware may ignore the command. |
+| `set_spatial_audio` | spatial patch below | SpatialState |
+| `spatial_calibrate` | address, action (start, left, center) | Object with `action` |
+| `spatial_test` | kind (left, right, demo, ab) | Object with `kind` |
+| `set_heart_rate` | address, enabled boolean | Requested `enabled` value. Start and stop on the same socket. |
+| `get_diagnostics` | none | Object with `checks` array of id, title, status (ok, warn, fail) and detail |
+
+See [device capabilities](auricle-v2/DEVICE_CAPABILITIES.md) for identifiers,
+enum ranges and masks. Numeric levels include enumerations as well as
+percentages. AudioControls contains the exact A2DP profile IDs in `codecs`,
+active `codec` (empty outside A2DP) and optional `balance`. Balance zero
+means centered. Omission means unavailable.
 
 ## FullState
 
+Illustrative snapshot with a single paired device. The daemon version
+identifies the service build independently of the desktop version.
+
 ```json
 {
-  "daemon_version": "0.1.0",
-  "devices": [
-    {
-      "address": "F4:33:B7:2C:CE:20",
-      "name": "Alex's AirPods Pro",
-      "model": "AirPods Pro 2",
-      "model_kind": "airpods_pro",        // airpods | airpods_pro | airpods_max | unknown
-      "paired": true,
-      "connected": false,                  // BlueZ classic connection
-      "connecting": false,                 // a connect_device call is in flight
-      "aap_connected": false,              // control channel is up (battery etc. live)
-      "battery": {
-        "left":  {"level": 87, "charging": false, "present": true},
-        "right": {"level": 85, "charging": false, "present": true},
-        "case":  {"level": 60, "charging": false, "present": false}
-      },
-      "ear": {"primary": "in_ear", "secondary": "out_of_ear"},
-      // values: in_ear | out_of_ear | in_case | disconnected | unknown.
-      // The protocol reports primary/secondary buds; left/right attribution
-      // is not available, so frontends should summarize ("One bud out").
-      "noise_mode": "anc",                 // off | anc | transparency | adaptive | unknown
-      "worn_side": "left",                 // left | right | "" (unknown)
-      "stowed_side": "right",              // the bud inside the case
-      "conversation_awareness": "on",      // on | off | unknown
-      "settings": {                        // only keys the device reports
-        "conversation_awareness": "off",
-        "adaptive_volume": "on",
-        "volume_swipe": "on",
-        "one_bud_anc": "off"
-      },
-      "levels": {"tone_volume": 80},  // 0-100 settings the device reports
-      "capabilities": {
-        "noise_control": true,
-        "adaptive_mode": true,
-        "ear_detection": true,
-        "conversation_awareness": true
-      },
-      "audio_profile": "a2dp"              // a2dp | hfp | unknown
-    }
-  ]
+  "daemon_version": "0.1.1",
+  "devices": [{
+    "address": "AA:BB:CC:DD:EE:FF",
+    "name": "Earbuds",
+    "model": "AirPods Pro 3",
+    "model_kind": "airpods_pro",
+    "paired": true,
+    "connected": true,
+    "connecting": false,
+    "aap_connected": true,
+    "battery": {
+      "left": {"level": 87, "charging": false, "present": true},
+      "right": {"level": 85, "charging": true, "present": true},
+      "case": {"level": 60, "charging": false, "present": false}
+    },
+    "ear": {"primary": "in_ear", "secondary": "in_case", "primary_side": "left", "left": "in_ear", "right": "in_case"},
+    "worn_side": "left",
+    "stowed_side": "right",
+    "noise_mode": "anc",
+    "conversation_awareness": "on",
+    "settings": {"conversation_awareness": "on", "one_bud_anc": "on"},
+    "levels": {"tone_volume": 80, "microphone": 0},
+    "capabilities": {
+      "noise_control": true, "adaptive_mode": true, "ear_detection": true,
+      "conversation_awareness": true, "head_tracking": true, "heart_rate": true
+    },
+    "heart_rate_service": 20,
+    "heart_rate_enabled": false,
+    "audio_profile": "a2dp"
+  }],
+  "spatial": {
+    "mode": "off", "layout": "stereo", "intensity": 100,
+    "hrtf": "default", "profiles": ["default"],
+    "enabled": false, "active": false, "tracking": false, "available": true
+  }
 }
 ```
 
-Notes for frontends:
-
-- `battery.*.level` is `-1` when never seen. `present:false` means the
-  component is currently asleep/out of range (case lid closed, bud dormant
-  inside); `level` then holds the **last known** reading, which frontends
-  should render as stale (dimmed), not as current.
-- `ear.primary/secondary` are `"unknown"` until the first report. They carry
-  no left/right meaning — use `worn_side` / `stowed_side` for that.
-- Only devices recognized as AirPods-family are listed.
-- `model_kind` selects the illustration; `model` is the display string.
+- `connected` describes BlueZ. `aap_connected` indicates a responsive
+  accessory channel. Only paired, recognized devices appear. Optional
+  `firmware` and `model_number` come from accessory metadata.
+- Battery `level` is −1 when unknown. Zero is valid. Render absent components
+  as stale and ignore their charging indicators.
+- Placement values are `in_ear`, `out_of_ear`, `in_case`, `disconnected` and
+  `unknown`. Use `ear.left` and `ear.right` when present. On old daemons,
+  never interpret the primary and secondary indexes as physical sides.
+  The legacy side aliases apply only to a known outside/stowed pair.
+  See [role and proximity attribution](auricle-v2/PROTOCOL_RESEARCH.md).
+- Accessory `settings` and `levels` can be null. Only offer reported keys.
+  Missing keys differ from an explicit off or zero.
+- Heart capability, advertised service and active request are distinct.
+  Only a private measurement event proves sample reception. Closing the
+  owner's connection ends the request. See [heart rate](auricle-v2/HEART_RATE.md).
 
 ## Settings
 
+These are daemon preferences. Desktop appearance and workout files are
+managed separately. The legacy GTK client can continue sending partial
+patches. Existing files without `auto_connect` default to false.
+
 ```json
 {
-  "auto_pause": true,            // pause media when a bud leaves the ear
-  "auto_resume": true,           // resume when it returns (only if we paused)
-  "pause_on_single_ear": true,   // false: only pause when BOTH are out
-  "notify_connect": true,        // desktop notification with battery on connect
+  "auto_connect": false,
+  "auto_pause": true,
+  "auto_resume": true,
+  "pause_on_single_ear": true,
+  "notify_connect": true,
   "notify_low_battery": true,
-  "low_battery_threshold": 20,   // percent
+  "low_battery_threshold": 20,
   "tray_enabled": true,
-  "fast_updates": true           // BLE advertisement scanning; see docs/PROTOCOL.md
+  "fast_updates": true
 }
 ```
 
-## Check (diagnostics)
+The low-battery threshold is clamped to 5–50 percent. Tray and LE scanner
+startup settings take effect when the daemon restarts. Auto-connect requires
+one unambiguous pair. A manual disconnect through Auricle suppresses retries.
 
-```json
-{"id": "bluez", "title": "BlueZ daemon", "status": "ok", "detail": "BlueZ 5.72 on org.bluez"}
+## SpatialState and GTK compatibility
+
+The GTK 0.x client uses the `enabled` boolean. Turning it on from Off
+selects Fixed. Repeating true preserves an existing tracked mode. False
+disables the graph. GPUI can send a partial patch with `mode` (off, fixed,
+tracked), `layout` (stereo, 5.1, 7.1), `hrtf` from `profiles` and `intensity`
+(0–100). An explicit zero selects a dry mix. If both `enabled` and `mode`
+are supplied they must agree.
+
+```jsonl
+{"id":1,"method":"set_spatial_audio","params":{"address":"AA:BB:CC:DD:EE:FF","enabled":true}}
+{"id":2,"method":"set_spatial_audio","params":{"mode":"tracked","address":"AA:BB:CC:DD:EE:FF","layout":"stereo","hrtf":"default","intensity":80}}
+{"id":3,"method":"spatial_calibrate","params":{"address":"AA:BB:CC:DD:EE:FF","action":"start"}}
+{"id":4,"method":"spatial_calibrate","params":{"address":"AA:BB:CC:DD:EE:FF","action":"left"}}
+{"id":5,"method":"spatial_calibrate","params":{"address":"AA:BB:CC:DD:EE:FF","action":"center"}}
+{"id":6,"method":"spatial_test","params":{"kind":"ab"}}
+{"id":7,"method":"set_spatial_audio","params":{"enabled":false}}
 ```
 
-`status` ∈ `ok | warn | fail`.
+Use an actual connected address. With an address selected, enabling
+requires its unique BlueZ output. Tracked additionally requires AAP.
+Face forward for start, turn left for left and return forward for center.
+Tests require an active graph and its original connected output.
 
-## set_spatial_audio
-
-Turns the binaural renderer on or off.
-
-```json
-{"id": 1, "method": "set_spatial_audio",
- "params": {"address": "F4:33:B7:2C:CE:20", "enabled": true}}
-```
-
-Enabling does everything the feature needs: derives the impulse responses if
-this machine has none (a few seconds, once), starts the PipeWire filter graph,
-begins steering it from head pose, and switches head tracking on. Disabling
-centres the stage, stops the graph — which removes the virtual sink — and
-turns head tracking back off.
-
-`address` selects which accessory provides head tracking. The renderer itself
-is system-wide, so the call still succeeds without a connected device: audio
-is spatialised, just not steered.
-
-The result is the same shape as the `spatial` object in `state`:
-
-```json
-{"enabled": true, "active": true, "available": true, "sink": "auricle_spatial"}
-```
-
-`enabled` is intent; `active` is whether audio is genuinely being spatialised.
-They differ while the graph starts, or after a failure the user has not yet
-been told about. When `available` is false the feature cannot run here, and
-`reason` and `fix` say why and what to install:
-
-```json
-{"enabled": false, "active": false, "available": false,
- "reason": "ffmpeg is required once, to derive the spatial audio filters",
- "fix": "install ffmpeg (it is not needed afterwards)"}
-```
-
-Selecting the output is left to the desktop: the renderer appears as an
-ordinary sink named `auricle_spatial` ("Auricle Spatial Audio"), so audio is
-routed to it through Settings → Sound like any other device.
+The result matches `state.spatial`. The requested `mode` and `enabled`
+express intent. `active` reports a running graph. `tracking` indicates
+fresh calibrated input at snapshot time. Missing or stale tracking leaves
+the stage fixed. `available` reports prerequisites and optional `reason`
+and `fix` describe problems. A running graph exposes `sink` named
+`auricle_spatial`. Select it explicitly for application playback.
+See [spatial audio](auricle-v2/SPATIAL_AUDIO.md) for routing, calibration
+and measurement limits.
