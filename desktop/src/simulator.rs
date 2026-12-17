@@ -15,7 +15,7 @@ pub fn initial() -> (Value, Value) {
         d["battery"][part] = json!({"level":level,"charging":part=="case","present":true});
     }
     (
-        json!({"devices":[d],"daemon_version":"SIM","spatial":{"mode":"fixed","available":true,"enabled":true,"active":true,"intensity":80,"layout":"stereo","hrtf":"default","profiles":["default"]}}),
+        json!({"devices":[d],"daemon_version":"SIM","spatial":{"mode":"fixed","available":true,"enabled":true,"active":true,"intensity":80,"eq":[0,0,0],"layout":"stereo","hrtf":"default","profiles":["default"]}}),
         json!({"auto_connect":false,"auto_pause":true,"auto_resume":true,"pause_on_single_ear":true,"notify_connect":true,"notify_low_battery":true,"low_battery_threshold":20,"tray_enabled":true,"fast_updates":false}),
     )
 }
@@ -53,7 +53,7 @@ pub fn change(state: &mut Value, settings: &mut Value, method: &str, p: &Value) 
         "rename_device" => d["name"] = p["name"].clone(),
         "set_spatial_audio" => {
             let s = &mut state["spatial"];
-            for k in ["mode", "enabled", "layout", "hrtf", "intensity"] {
+            for k in ["mode", "enabled", "layout", "hrtf", "intensity", "eq"] {
                 if !p[k].is_null() {
                     s[k] = p[k].clone()
                 }
@@ -64,6 +64,10 @@ pub fn change(state: &mut Value, settings: &mut Value, method: &str, p: &Value) 
             let connected =
                 method == "connect_device" || p["value"] == "limited" || p["value"] == "connected";
             d["connected"] = json!(connected);
+            if !connected {
+                d["activity"] = json!("idle");
+                d["heart_rate_enabled"] = json!(false)
+            }
             d["connecting"] = json!(p["value"] == "connecting");
             d["aap_connected"] = json!(connected && p["value"] != "limited");
             d["link"] = p["value"].clone();

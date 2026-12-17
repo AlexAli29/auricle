@@ -1038,6 +1038,50 @@ impl Shell {
                 }
                 group = group.child(p.item("HRTF", choices));
             }
+            if let Some(bands) = s["eq"].as_array().filter(|b| b.len() == 3) {
+                group = group.child(p.description(self.tr(
+                    "Equalizer · virtual output",
+                    "Эквалайзер · виртуальный выход",
+                )));
+                let mut equalizer = row()
+                    .w_full()
+                    .justify_between()
+                    .flex_wrap()
+                    .gap(px(8.))
+                    .py(px(8.));
+                for (idx, freq) in ["100 Hz", "1 kHz", "8 kHz"].into_iter().enumerate() {
+                    let Some(value) = bands[idx].as_i64() else {
+                        continue;
+                    };
+                    let adjust = |delta: i64| {
+                        let mut values = bands.clone();
+                        values[idx] = json!(value + delta);
+                        Self::action(
+                            format!("eq-{idx}-{delta}"),
+                            if delta < 0 { "−" } else { "+" },
+                            false,
+                            "set_spatial_audio",
+                            json!({"eq":values}),
+                            p,
+                            cx,
+                        )
+                    };
+                    equalizer = equalizer.child(
+                        col()
+                            .gap(px(5.))
+                            .items_center()
+                            .child(p.description(freq))
+                            .child(
+                                row()
+                                    .gap(px(6.))
+                                    .when(value > -6, |el| el.child(adjust(-1)))
+                                    .child(format!("{value:+} dB"))
+                                    .when(value < 6, |el| el.child(adjust(1))),
+                            ),
+                    );
+                }
+                group = group.child(equalizer);
+            }
             page = page.child(group);
         }
         if s["active"] == true && !self.opts.sim {
@@ -1172,10 +1216,23 @@ impl Shell {
             )
         }
         page = page.child(chart);
-        if running
-            || self.device()["capabilities"]["heart_rate"] == true
-                && self.device()["aap_connected"] == true
+        let capable = self.device()["capabilities"]["heart_rate"] == true
+            && self.device()["aap_connected"] == true;
+        if capable && !running && self.device()["heart_rate_enabled"] == true {
+            page = page.child(p.description(self.tr(
+                "Another window owns this workout.",
+                "Тренировка открыта в другом окне.",
+            )));
+        } else if capable
+            && !running
+            && self.device()["heart_rate_service"].is_null()
+            && !self.opts.sim
         {
+            page = page.child(p.description(self.tr(
+                "No heart rate sensor was reported on this connection.",
+                "На этом подключении датчик пульса не обнаружен.",
+            )));
+        } else if running || capable {
             if !self.pending.values().any(|(m, _)| *m == "set_heart_rate") {
                 page = page.child(Self::action(
                     "workout",
@@ -1249,6 +1306,36 @@ impl Shell {
             "Только для фитнеса. Данные остаются на этом компьютере.",
         )))
     }
+    fn sim_label(&self, key: &'static str) -> &'static str {
+        match key {
+            "left" => self.tr("Left", "Левый"),
+            "right" => self.tr("Right", "Правый"),
+            "case" => self.tr("Case", "Кейс"),
+            "lid" => self.tr("Lid", "Крышка"),
+            "open" => self.tr("Open", "Открыта"),
+            "closed" => self.tr("Closed", "Закрыта"),
+            "unknown" => self.tr("Unknown", "Неизвестно"),
+            "in_ear" => self.tr("In ear", "В ухе"),
+            "out_of_ear" => self.tr("Out", "Снят"),
+            "in_case" => self.tr("In case", "В кейсе"),
+            "link" => self.tr("Connection", "Связь"),
+            "connecting" => self.tr("Connecting", "Подключение"),
+            "connected" => self.tr("Connected", "Подключены"),
+            "reconnecting" => self.tr("Reconnecting", "Переподключение"),
+            "limited" => self.tr("Limited", "Ограничено"),
+            "disconnected" => self.tr("Disconnected", "Отключены"),
+            "lost" => self.tr("Lost", "Потеря"),
+            "unavailable" => self.tr("Unavailable", "Недоступны"),
+            "other" => self.tr("Other host", "Другой источник"),
+            "activity" => self.tr("Activity", "Активность"),
+            "playing" => self.tr("Playing", "Музыка"),
+            "paused" => self.tr("Paused", "Пауза"),
+            "ringing" => self.tr("Ringing", "Вызов"),
+            "call" => self.tr("Call", "Разговор"),
+            "idle" => self.tr("Idle", "Покой"),
+            _ => key,
+        }
+    }
     pub fn simulation(&mut self, p: Palette, cx: &Context<Self>) -> Div {
         let mut page = col().gap(px(10.)).items_center();
         let d = self.device().clone();
@@ -1274,7 +1361,16 @@ impl Shell {
             (
                 "link",
                 "link",
-                vec!["connecting", "connected", "limited", "disconnected", "lost"],
+                vec![
+                    "connecting",
+                    "connected",
+                    "reconnecting",
+                    "limited",
+                    "disconnected",
+                    "lost",
+                    "unavailable",
+                    "other",
+                ],
             ),
             (
                 "activity",
@@ -1291,7 +1387,7 @@ impl Shell {
             for k in values {
                 line = line.child(Self::action(
                     format!("{key}-{k}"),
-                    k,
+                    self.sim_label(k),
                     current == k,
                     method,
                     json!({"key":key,"value":k}),
@@ -1299,7 +1395,7 @@ impl Shell {
                     cx,
                 ))
             }
-            group = group.child(p.description(key)).child(line)
+            group = group.child(p.description(self.sim_label(key))).child(line)
         }
         for k in PARTS {
             let b = &d["battery"][k];
@@ -1308,7 +1404,7 @@ impl Shell {
                     .flex_wrap()
                     .gap(px(5.))
                     .py(px(6.))
-                    .child(k)
+                    .child(self.sim_label(k))
                     .child(self.stepper(k, b["level"].as_i64().unwrap_or(-1), (0, 100, 5), p, cx))
                     .child(Self::action(
                         format!("{k}-charging"),
@@ -1321,7 +1417,7 @@ impl Shell {
                     ))
                     .child(Self::action(
                         format!("{k}-live"),
-                        "Live",
+                        self.tr("Live", "Свежие"),
                         b["present"] == true,
                         "charge",
                         json!({"key":k,"field":"present","value":b["present"]!=true}),

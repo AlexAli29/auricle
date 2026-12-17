@@ -384,7 +384,13 @@ impl Shell {
                 });
         }
         let connected = d["connected"] == true;
-        let status = if d["activity"] == "playing" {
+        let status = if d["link"] == "reconnecting" {
+            self.tr("Reconnecting…", "Переподключение…")
+        } else if d["link"] == "unavailable" {
+            self.tr("Unavailable", "Недоступны")
+        } else if d["link"] == "other" {
+            self.tr("Another device", "Другое устройство")
+        } else if d["activity"] == "playing" {
             self.tr("Playing", "Воспроизведение")
         } else if d["activity"] == "paused" {
             self.tr("Paused", "Пауза")
@@ -408,6 +414,14 @@ impl Shell {
             .filter(|s| !s.is_empty())
             .unwrap_or("AirPods")
             .to_owned();
+        let long = name.chars().count() as f32 * 16. > w;
+        let title_size = if long {
+            18.
+        } else if hud || quick {
+            22.
+        } else {
+            30.
+        };
         page = page.child(
             col()
                 .w_full()
@@ -416,9 +430,9 @@ impl Shell {
                     div()
                         .w_full()
                         .text_center()
-                        .truncate()
-                        .text_size(px(if hud || quick { 22. } else { 30. }))
-                        .line_height(px(if hud || quick { 30. } else { 42. }))
+                        .when(hud, |el| el.truncate())
+                        .text_size(px(title_size))
+                        .line_height(px(title_size * 1.4))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(name),
                 )
@@ -441,7 +455,7 @@ impl Shell {
             }
         }
         page = page.child(self.battery_row(p, &d, w));
-        if hud {
+        if hud || self.opts.replay.is_some() {
             return page;
         }
         if d["aap_connected"] == true && d["capabilities"]["noise_control"] == true {
@@ -523,7 +537,12 @@ impl Shell {
                 cx,
             ))
         }
-        page = page.child(group);
+        if (quick && connected)
+            || self.state["spatial"]["available"] == true
+            || (d["aap_connected"] == true && d["settings"]["conversation_awareness"].is_string())
+        {
+            page = page.child(group);
+        }
         if d["connecting"] != true {
             page = page.child(
                 button(

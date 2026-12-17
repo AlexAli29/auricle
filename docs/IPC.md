@@ -78,7 +78,7 @@ identifies the service build independently of the desktop version.
 
 ```json
 {
-  "daemon_version": "0.1.1",
+  "daemon_version": "2.0.0-alpha.1",
   "devices": [{
     "address": "AA:BB:CC:DD:EE:FF",
     "name": "Earbuds",
@@ -109,7 +109,7 @@ identifies the service build independently of the desktop version.
     "audio_profile": "a2dp"
   }],
   "spatial": {
-    "mode": "off", "layout": "stereo", "intensity": 100,
+    "mode": "off", "layout": "stereo", "intensity": 100, "eq": [0, 0, 0],
     "hrtf": "default", "profiles": ["default"],
     "enabled": false, "active": false, "tracking": false, "available": true
   }
@@ -162,7 +162,7 @@ The GTK 0.x client uses the `enabled` boolean. Turning it on from Off
 selects Fixed. Repeating true preserves an existing tracked mode. False
 disables the graph. GPUI can send a partial patch with `mode` (off, fixed,
 tracked), `layout` (stereo, 5.1, 7.1), `hrtf` from `profiles` and `intensity`
-(0–100). An explicit zero selects a dry mix. If both `enabled` and `mode`
+(0–100). An explicit zero selects a dry mix. The optional `eq` array contains integer gains of −6 through +6 dB for 100, 1000 and 8000 Hz. If both `enabled` and `mode`
 are supplied they must agree.
 
 ```jsonl

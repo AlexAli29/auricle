@@ -281,6 +281,24 @@ pub fn field(yaw: f32, pitch: f32, roll: f32, p: Palette, channels: usize) -> im
             let project = |a: f32, s: f32| {
                 b.center() + point(px(a.sin() * s * r), px(-a.cos() * s * r * 0.55))
             };
+            let direction = yaw.to_radians();
+            // Project the listener's forward cone onto the horizontal speaker plane.
+            let mut cone = PathBuilder::fill();
+            cone.move_to(b.center());
+            for i in -24..=24 {
+                cone.line_to(project(direction + (i as f32).to_radians(), 0.96));
+            }
+            cone.line_to(b.center());
+            if let Ok(path) = cone.build() {
+                window.paint_path(
+                    path,
+                    linear_gradient(
+                        yaw + 180.,
+                        linear_color_stop(Hsla::from(rgb(p.blue)).opacity(0.02), 0.),
+                        linear_color_stop(Hsla::from(rgb(p.blue)).opacity(0.26), 1.),
+                    ),
+                );
+            }
             for ring in [0.35, 0.68, 1.0] {
                 line(
                     window,
@@ -295,16 +313,32 @@ pub fn field(yaw: f32, pitch: f32, roll: f32, p: Palette, channels: usize) -> im
                 .take(channels)
             {
                 let pt = project(a.to_radians(), 1.);
+                let radius = 9.5 - 1.6 * a.to_radians().cos();
+                for (extra, opacity) in [(8., 0.07), (4., 0.16), (0., 1.)] {
+                    let d = px((radius + extra) * 2.);
+                    window.paint_quad(
+                        fill(
+                            Bounds::centered_at(pt, size(d, d)),
+                            Hsla::from(rgb(p.blue)).opacity(opacity),
+                        )
+                        .corner_radii(px(radius + extra)),
+                    );
+                }
                 window.paint_quad(
-                    fill(Bounds::centered_at(pt, size(px(14.), px(14.))), rgb(p.blue))
-                        .corner_radii(px(7.)),
+                    fill(
+                        Bounds::centered_at(pt, size(px(5.), px(5.))),
+                        rgb(p.surface),
+                    )
+                    .corner_radii(px(2.5)),
                 );
             }
-            let a = yaw.to_radians();
-            let top = project(a, 0.55) + point(px(0.), px(pitch.clamp(-45., 45.) * 0.45));
+            let top = project(direction, 0.55) + point(px(0.), px(pitch.clamp(-45., 45.) * 0.45));
             line(window, p.blue, 3., [b.center(), top].into_iter());
             let r = roll.to_radians();
-            let v = point(px(r.cos() * 16.), px(r.sin() * 16.));
+            let v = point(
+                px((r + direction).cos() * 21.),
+                px((r + direction).sin() * 14.),
+            );
             line(
                 window,
                 p.text,
@@ -313,10 +347,14 @@ pub fn field(yaw: f32, pitch: f32, roll: f32, p: Palette, channels: usize) -> im
             );
             window.paint_quad(
                 fill(
-                    Bounds::centered_at(b.center(), size(px(24.), px(24.))),
-                    rgb(p.text),
+                    Bounds::centered_at(b.center(), size(px(36.), px(34.))),
+                    linear_gradient(
+                        155.,
+                        linear_color_stop(rgb(p.muted), 0.),
+                        linear_color_stop(rgb(p.text), 0.85),
+                    ),
                 )
-                .corner_radii(px(12.)),
+                .corner_radii(px(18.)),
             );
         },
     )

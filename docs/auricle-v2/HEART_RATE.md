@@ -113,3 +113,11 @@ checked start and stop bytes, a second client's isolation and owner exit.
 `FuzzSensorEnvelope` completed a five-second smoke run. The terminal
 probe was exercised against a temporary local IPC fixture with one
 synthetic sample and with none. The latter exited nonzero.
+
+## M19 · Desktop
+
+The client subscribes only after explicit workout start. It separates unavailable hardware, missing descriptors, another owner's active session, waiting for lock, current readings and loss of signal. An address mismatch or a timestamp outside five seconds is rejected. The numeric animation and heartbeat follow accepted BPM. A discontinuity of over five seconds breaks the line. The graph is a time series of pulse measurements, never an ECG. Aggregates are computed from accepted samples.
+
+On a normal stop or disconnect the client writes completed workouts under XDG_DATA_HOME/auricle/desktop/workouts.json. The UI reads history on the workout page. CSV export writes workouts.csv with session and sample Unix timestamps in milliseconds. The two-step delete action removes that CSV before the JSON store and refreshes the UI on success. Copies moved outside the directory remain with the user. Storage uses local account permissions, without encryption. Do not share these files with bug reports.
+
+Use `--sim --page heart` to check the explicitly labelled demo. It never subscribes to an actual sensor or saves the demo series. Automated tests cover timestamp and address rejection, concurrent session persistence, CSV and erasure. The current user requested that no on-device pulse measurement be performed.
