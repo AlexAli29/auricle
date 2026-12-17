@@ -31,7 +31,7 @@ The generator now calls [libmysofa](https://github.com/hoene/libmysofa) for a lo
 
 **Integration verified** using synthetic poses on a real, isolated PipeWire server. `go test -race ./internal/spatial -run TestLiveModes` exercises 5.1 and 7.1, dry mixes, rejected profiles, simultaneous readers, wrong-device rejection, pose transfer and timeout by reading back the mixer gains. An opposing yaw rotates the horizontal field. Beyond 160 ms without a calibrated sample, steering returns in 3° control steps every 10 ms to Fixed. Tilt is exposed for visualization only. No temporal prediction or vertical HRIR interpolation is applied. IPC keeps the existing boolean. New examples use one JSON object per line.
 
-```json
+```jsonl
 {"id":1,"method":"set_spatial_audio","params":{"enabled":true,"mode":"fixed","layout":"stereo","hrtf":"default","intensity":80}}
 {"id":2,"method":"set_spatial_audio","params":{"address":"AA:BB:CC:DD:EE:FF","mode":"tracked"}}
 {"id":3,"method":"spatial_calibrate","params":{"address":"AA:BB:CC:DD:EE:FF","action":"start"}}
