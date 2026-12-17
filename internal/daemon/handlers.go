@@ -111,54 +111,7 @@ func (d *Daemon) registerHandlers() {
 		return map[string]bool{"enabled": p.Enabled}, nil
 	})
 
-	// Spatial audio presents a virtual output sink and steers it from head
-	// pose.
-	//
-	// The head-tracking calls below are almost certainly no-ops: the sensor
-	// stream was measured to run regardless of them (docs/PROTOCOL.md). They
-	// are kept because sending them is harmless and a future firmware may
-	// honour them -- but the renderer does not depend on them, and their
-	// failure is logged at debug rather than warned about, because a failure
-	// here does not mean the feature is broken.
-	s.Handle("set_spatial_audio", func(ctx context.Context, params json.RawMessage) (any, *ipc.Error) {
-		var p struct {
-			Address string `json:"address"`
-			Enabled bool   `json:"enabled"`
-		}
-		if err := json.Unmarshal(params, &p); err != nil {
-			return nil, &ipc.Error{Code: ipc.CodeBadRequest, Message: err.Error()}
-		}
-
-		if !p.Enabled {
-			if err := d.spatial.Disable(); err != nil {
-				return nil, &ipc.Error{Code: ipc.CodeInternal, Message: err.Error()}
-			}
-			if client, ierr := d.aapClientFor(p.Address); ierr == nil {
-				// Best effort: the renderer is already off, and failing here
-				// would report an error for something that did work.
-				if err := client.SetHeadTracking(false); err != nil {
-					d.log.Debug("disabling head tracking", "err", err)
-				}
-			}
-			d.broadcastState()
-			return d.spatial.Status(), nil
-		}
-
-		// First enable on a machine derives the impulse responses, which takes
-		// a few seconds; do it before touching the accessory so a failure
-		// leaves head tracking as it was.
-		if err := d.spatial.Enable(ctx); err != nil {
-			d.broadcastState()
-			return nil, &ipc.Error{Code: ipc.CodeInternal, Message: err.Error()}
-		}
-		if client, ierr := d.aapClientFor(p.Address); ierr == nil {
-			if err := client.SetHeadTracking(true); err != nil {
-				d.log.Debug("head tracking request failed", "err", err)
-			}
-		}
-		d.broadcastState()
-		return d.spatial.Status(), nil
-	})
+	d.registerSpatial(s)
 
 	s.Handle("set_device_level", func(ctx context.Context, params json.RawMessage) (any, *ipc.Error) {
 		var p struct {

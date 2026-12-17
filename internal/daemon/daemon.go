@@ -575,36 +575,7 @@ func (d *Daemon) handleAAPEvent(key string, client *aap.Client, ev aap.Event) {
 		rt.headSeq++
 		seq := rt.headSeq
 
-		// Turn the raw counts into an orientation. The daemon does this
-		// rather than the UI because the spatial renderer needs the pose at
-		// full rate, and shipping raw axes to a client and back would add
-		// latency to something the ear notices.
-		if rt.fusion == nil {
-			rt.fusion = headtrack.New(1, headtrack.DefaultYawScale)
-		}
-		dt := 0.04
-		if !rt.headAt.IsZero() {
-			dt = time.Since(rt.headAt).Seconds()
-		}
-		rt.headAt = time.Now()
-		rate, haveRate := ev.Head.YawRate()
-		var pose headtrack.Orientation
-		if haveRate {
-			pose = rt.fusion.UpdateRate(sample, rate, dt)
-		} else {
-			pose = rt.fusion.Update(sample, dt)
-		}
-		d.mu.Unlock()
-
-		// Steering first: it is the latency-sensitive consumer, and the
-		// broadcast below fans out to clients that only redraw a readout.
-		d.spatial.Pose(pose.Yaw)
-
-		d.server.Broadcast("head", map[string]any{
-			"address": key, "seq": seq, "axes": sample, "raw": raw,
-			"pitch": round1(pose.Pitch), "roll": round1(pose.Roll),
-			"yaw": round1(pose.Yaw), "still": pose.Still,
-		})
+		d.updateHeadLocked(rt, key, sample, raw, seq, ev.Head)
 		return
 	case ev.Metadata != nil:
 		// Newer firmware puts an opaque numeric blob where older models
@@ -899,14 +870,7 @@ func (d *Daemon) fullState() ipc.FullState {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	fs := ipc.FullState{DaemonVersion: branding.Version, Devices: []ipc.DeviceState{}}
-	fs.Spatial = ipc.SpatialState{
-		Enabled:   st.Enabled,
-		Active:    st.Active,
-		Available: st.Available,
-		Sink:      st.Sink,
-		Reason:    st.Reason,
-		Fix:       st.Fix,
-	}
+	fs.Spatial = st
 	for _, rt := range d.devices {
 		ear, wornSide, stowedSide := rt.placement()
 		fs.Devices = append(fs.Devices, ipc.DeviceState{

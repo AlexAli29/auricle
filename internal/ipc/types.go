@@ -2,7 +2,11 @@
 // over a Unix domain socket (see docs/IPC.md).
 package ipc
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/AlexAli29/auricle/internal/spatial"
+)
 
 // Request is a client → daemon call.
 type Request struct {
@@ -52,21 +56,8 @@ type FullState struct {
 	Spatial SpatialState `json:"spatial"`
 }
 
-// SpatialState mirrors docs/IPC.md.
-type SpatialState struct {
-	// Enabled is the user's intent; Active is whether audio is genuinely
-	// being spatialised. They differ while the graph is starting or after a
-	// failure, and the UI should show a switch from Enabled but report
-	// trouble from Active.
-	Enabled bool `json:"enabled"`
-	Active  bool `json:"active"`
-	// Available is false when the machine cannot run the feature at all, in
-	// which case Reason and Fix say why and what to do about it.
-	Available bool   `json:"available"`
-	Sink      string `json:"sink,omitempty"`
-	Reason    string `json:"reason,omitempty"`
-	Fix       string `json:"fix,omitempty"`
-}
+// SpatialState includes the active renderer and requested configuration.
+type SpatialState = spatial.Status
 
 // DeviceState mirrors docs/IPC.md.
 type DeviceState struct {
