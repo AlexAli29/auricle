@@ -158,6 +158,16 @@ func Run(parent context.Context) error {
 	}
 	updates := make(chan snapshot, 8)
 	go watchDaemon(ctx, updates)
+	batteries := make(chan batteryUpdate, 8)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		watchBatteries(ctx, batteries)
+	}()
+	defer func() {
+		cancel()
+		<-stopped
+	}()
 	var audio chan struct{}
 	var stopAudio context.CancelFunc
 	var previous snapshot
@@ -170,6 +180,13 @@ func Run(parent context.Context) error {
 			return errors.New("session bus disconnected")
 		case next := <-updates:
 			a.state.Store(&next)
+			if batteryChanged(previous, next) {
+				select {
+				case batteries <- batteryUpdate{next, time.Now().UnixMilli()}:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
 			if len(next) == 0 && stopAudio != nil {
 				stopAudio()
 				stopAudio = nil

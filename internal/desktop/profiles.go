@@ -18,8 +18,9 @@ import (
 )
 
 type preferences struct {
-	HUD      bool                          `json:"hud"`
-	Profiles map[string]map[string]profile `json:"profiles"`
+	BatteryHistory bool                          `json:"battery_history"`
+	HUD            bool                          `json:"hud"`
+	Profiles       map[string]map[string]profile `json:"profiles"`
 }
 
 type profile struct {
@@ -29,16 +30,24 @@ type profile struct {
 	Profile string `json:"profile"`
 }
 
-func readPreferences() (preferences, error) {
+func dataDirectory() (string, error) {
 	root := os.Getenv("XDG_DATA_HOME")
 	if !filepath.IsAbs(root) {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return preferences{}, err
+			return "", err
 		}
 		root = filepath.Join(home, ".local", "share")
 	}
-	raw, err := os.ReadFile(filepath.Join(root, "auricle", "desktop", "preferences.json"))
+	return filepath.Join(root, "auricle", "desktop"), nil
+}
+
+func readPreferences() (preferences, error) {
+	root, err := dataDirectory()
+	if err != nil {
+		return preferences{}, err
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "preferences.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return preferences{}, nil
 	}

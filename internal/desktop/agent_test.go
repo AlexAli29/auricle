@@ -139,7 +139,7 @@ case "$1 $4" in
   *) exit 1 ;;
 esac
 `)
-	write(t, filepath.Join(dir, "auricle/desktop/preferences.json"), `{"hud":true,"profiles":{"`+address+`":{
+	write(t, filepath.Join(dir, "auricle/desktop/preferences.json"), `{"hud":true,"battery_history":true,"profiles":{"`+address+`":{
       "Music":{"auto":true,"app":"player","noise":"anc"},
       "Calls":{"profile":"hfp"}
     }}}`)
@@ -200,6 +200,7 @@ esac
 	eventually(t, func() bool { return devices() == "{}" })
 	d := ipc.DeviceState{Address: address, Paired: true, Connected: true, AAPConnected: true,
 		Capabilities: ipc.Capabilities{NoiseControl: true}}
+	d.Battery.Left = ipc.ComponentBattery{Present: true, Level: 71}
 	report := func() {
 		state := &ipc.FullState{Devices: []ipc.DeviceState{d}}
 		snapshot.Store(state)
@@ -220,6 +221,11 @@ esac
 		}
 	}
 	want("set_noise_mode:anc")
+	eventually(t, func() bool {
+		raw, err := os.ReadFile(filepath.Join(dir, "auricle/desktop/battery.json"))
+		var h batteryHistory
+		return err == nil && json.Unmarshal(raw, &h) == nil && h[address] != nil && len(h[address].Left) == 1 && h[address].Left[0].level == 71
+	})
 	if err := api.CallWithContext(ctx, busName+".SetNoiseMode", 0, address, "transparency").Err; err != nil {
 		t.Fatal(err)
 	}
