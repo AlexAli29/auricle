@@ -1,0 +1,24 @@
+[package]
+name = "auricle-desktop"
+version = "2.0.0-alpha.1"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+anyhow = "1"
+async-channel = "2"
+gpui = "=0.2.2"
+rust-embed = "8"
+serde_json = "1"
+# gpui 0.2.2 uses xattr 0.2.3 which still needs ENOATTR.
+libc = "=0.2.189"
+
+[dev-dependencies]
+proptest = "1"
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+strip = true

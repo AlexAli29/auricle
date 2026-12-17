@@ -7,3 +7,5 @@ ui/dev-screenshots/
 
 # Local editor/agent settings: machine-specific paths, not project config.
 .claude/
+
+/desktop/target/
