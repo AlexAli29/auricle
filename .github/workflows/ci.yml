@@ -2,8 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/auricle-2.0]
   pull_request:
+  workflow_call:
 
 jobs:
   go:
@@ -71,10 +72,43 @@ jobs:
           echo "$deb -> $got"
           [ "$got" = "${{ matrix.arch }}" ] || {
             echo "architecture mismatch: package says $got"; exit 1; }
-          dpkg-deb -c "$deb" | grep -q usr/share/auricle/scripts/build-hrir-bank.py || {
+          dpkg-deb -c "$deb" >build/files
+          grep -q usr/share/auricle/scripts/build-hrir-bank.py build/files || {
             echo "package is missing the spatial audio generator scripts"; exit 1; }
 
       - uses: actions/upload-artifact@v4
         with:
           name: auricle-${{ matrix.arch }}-deb
+          path: build/*.deb
+
+  desktop:
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install GPUI build requirements
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libfontconfig1-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev desktop-file-utils
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+      - run: make check-desktop
+      - run: make deb-v2
+      - name: Check native package
+        run: |
+          desktop-file-validate data/dev.auricle.Desktop.desktop
+          dpkg-deb -x build/auricle_*_*.deb build/unpacked
+          build/unpacked/usr/bin/auricle-desktop --help
+          test -x build/unpacked/usr/bin/auricle-agent
+          test -x build/unpacked/usr/bin/auricle
+          test -f build/unpacked/usr/lib/systemd/user/auricle-agent.service
+      - uses: actions/upload-artifact@v4
+        with:
+          name: auricle-v2-${{ matrix.runner }}
           path: build/*.deb

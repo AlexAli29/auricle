@@ -2,7 +2,8 @@
 #
 #   make            build the daemon
 #   make test       vet + unit tests (race detector on)
-#   make install    install for the current user (PREFIX=~/.local)
+#   make install-v2 native GPUI client, agent, daemon and GTK fallback
+#   make install    install GTK and daemon for the current user (PREFIX=~/.local)
 #   sudo make install PREFIX=/usr    system-wide install
 #   make enable     enable + start the background service (user scope)
 #   make deb        build a Debian package under build/
@@ -12,7 +13,8 @@ PREFIX      ?= $(HOME)/.local
 BINDIR       = $(PREFIX)/bin
 SHAREDIR     = $(PREFIX)/share
 APP_ID       = dev.auricle.Auricle
-VERSION      = 0.1.1
+VERSION      = 2.0.0-alpha.1
+DEB_VERSION  = $(subst -alpha.,~alpha,$(VERSION))
 GO          ?= go
 
 # User units live in different places for user-local vs system installs.
@@ -65,8 +67,10 @@ install: build
 	    install -Dm644 data/icons/hicolor/$${size}x$${size}/apps/$(APP_ID).png \
 	        $(DESTDIR)$(SHAREDIR)/icons/hicolor/$${size}x$${size}/apps/$(APP_ID).png; \
 	done
-	-update-desktop-database $(DESTDIR)$(SHAREDIR)/applications 2>/dev/null
-	-gtk-update-icon-cache -f $(DESTDIR)$(SHAREDIR)/icons/hicolor 2>/dev/null
+ifeq ($(DESTDIR),)
+	-update-desktop-database $(SHAREDIR)/applications 2>/dev/null
+	-gtk-update-icon-cache -f $(SHAREDIR)/icons/hicolor 2>/dev/null
+endif
 	@echo ""
 	@echo "Installed. Enable the background service with:  make enable"
 	@echo "(or: systemctl --user daemon-reload && systemctl --user enable --now auricled)"
@@ -101,3 +105,60 @@ deb: build
 
 clean:
 	rm -rf bin build
+
+# Native builds only. The original GTK-only cross-build is still supported.
+.PHONY: desktop check-desktop install-v2 uninstall-v2 deb-v2 rpm-v2
+CARGO ?= cargo
+RUST_BIN = $(or $(CARGO_TARGET_DIR),desktop/target)/release/auricle-desktop
+
+desktop:
+	@test "$(GOARCH)" = "$(GOARCH_HOST)" || { echo "Build GPUI on the target architecture"; exit 1; }
+	$(CARGO) build --manifest-path desktop/Cargo.toml --release --locked
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-s -w" -o bin/auricle-agent ./cmd/auricle-agent
+	mkdir -p build
+	GO=$(GO) CARGO=$(CARGO) python3 scripts/third-party-notices.py > build/THIRD_PARTY.txt
+
+check-desktop:
+	$(CARGO) fmt --manifest-path desktop/Cargo.toml --check
+	$(CARGO) clippy --manifest-path desktop/Cargo.toml --locked --all-targets -- -D warnings
+	$(CARGO) test --manifest-path desktop/Cargo.toml --locked
+
+install-v2: desktop install
+	install -Dm755 $(RUST_BIN) $(DESTDIR)$(BINDIR)/auricle-desktop
+	install -Dm755 bin/auricle-agent $(DESTDIR)$(BINDIR)/auricle-agent
+	sed 's|^Exec=auricle-desktop|Exec=$(BINDIR)/auricle-desktop|' data/dev.auricle.Desktop.desktop > build/gen/dev.auricle.Desktop.desktop
+	install -Dm644 build/gen/dev.auricle.Desktop.desktop $(DESTDIR)$(SHAREDIR)/applications/dev.auricle.Desktop.desktop
+	sed 's|@BINDIR@|$(BINDIR)|' data/systemd/auricle-agent.service > build/gen/auricle-agent.service
+	install -Dm644 build/gen/auricle-agent.service $(DESTDIR)$(SYSTEMD_USER_DIR)/auricle-agent.service
+	install -Dm644 LICENSE $(DESTDIR)$(SHAREDIR)/licenses/auricle/LICENSE
+	install -Dm644 build/THIRD_PARTY.txt $(DESTDIR)$(SHAREDIR)/licenses/auricle/THIRD_PARTY.txt
+	install -Dm755 scripts/heart-rate-check.py $(DESTDIR)$(SHAREDIR)/auricle/scripts/heart-rate-check.py
+ifeq ($(DESTDIR),)
+	-update-desktop-database $(SHAREDIR)/applications 2>/dev/null
+endif
+
+uninstall-v2:
+	rm -f $(DESTDIR)$(BINDIR)/auricle-desktop $(DESTDIR)$(BINDIR)/auricle-agent
+	rm -f $(DESTDIR)$(SHAREDIR)/applications/dev.auricle.Desktop.desktop
+	rm -f $(DESTDIR)$(SHAREDIR)/auricle/scripts/heart-rate-check.py $(DESTDIR)$(SYSTEMD_USER_DIR)/auricle-agent.service
+	rm -f $(DESTDIR)$(SHAREDIR)/licenses/auricle/LICENSE $(DESTDIR)$(SHAREDIR)/licenses/auricle/THIRD_PARTY.txt
+
+deb-v2:
+	rm -rf build/deb-v2
+	$(MAKE) install-v2 PREFIX=/usr DESTDIR=build/deb-v2
+	install -d build/deb-v2/DEBIAN
+	@glibc=$$(readelf --version-info $(RUST_BIN) | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1 | cut -d_ -f2); test -n "$$glibc" && \
+	sed -e "s/@VERSION@/$(DEB_VERSION)/" -e "s/^Architecture: .*/Architecture: $(GOARCH)/" \
+	    -e "s/^Depends: /Depends: libc6 (>= $$glibc), libvulkan1, libxkbcommon-x11-0, libxkbcommon0, libxcb1, libwayland-client0, /" \
+	    -e 's/GTK4\/libadwaita control app./GPUI control app and a GTK fallback./' \
+	    packaging/debian-control >build/deb-v2/DEBIAN/control
+	dpkg-deb --build --root-owner-group build/deb-v2 build/auricle_$(DEB_VERSION)_$(GOARCH).deb
+
+rpm-v2:
+	rm -rf build/rpm-v2/stage
+	$(MAKE) install-v2 PREFIX=/usr DESTDIR=build/rpm-v2/stage
+	rpmbuild -bb --define "_dbpath $(CURDIR)/build/rpm-v2/db" --define "_topdir $(CURDIR)/build/rpm-v2" packaging/auricle.spec
+
+.PHONY: appimage
+appimage: desktop
+	scripts/build-appimage.sh $(RUST_BIN)

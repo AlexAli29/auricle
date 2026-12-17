@@ -10,21 +10,14 @@ permissions:
   contents: write
 
 jobs:
+  verify:
+    uses: ./.github/workflows/ci.yml
+
   release:
+    needs: verify
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      # Refuse to publish something that does not pass its own tests.
-      - name: Vet and test
-        run: |
-          go vet ./...
-          go test -race ./...
-
       - name: Check the tag matches the declared version
         run: |
           tag="${GITHUB_REF_NAME#v}"
@@ -35,11 +28,15 @@ jobs:
             echo "Bump VERSION (and internal/branding) before tagging."
             exit 1; }
 
-      - name: Build packages
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: auricle-v2-*
+          path: build
+          merge-multiple: true
+      - name: Check both native packages
         run: |
-          make deb GOARCH=amd64
-          make deb GOARCH=arm64
-          ls -la build/*.deb
+          test -f build/auricle_*_amd64.deb
+          test -f build/auricle_*_arm64.deb
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
@@ -54,18 +51,14 @@ jobs:
             ```sh
             sudo apt install ./auricle_*_amd64.deb
             systemctl --user daemon-reload
-            systemctl --user enable --now auricled
+            systemctl --user enable --now auricled auricle-agent
             ```
 
-            Then open **Auricle** from your applications menu.
+            Then open **Auricle 2** from your applications menu.
 
             ## Spatial audio
 
-            Optional and off by default. It needs `pipewire`, `pipewire-bin`,
-            `libmysofa1` and `ffmpeg` (pulled in as *Recommends*). The first
-            time you enable it, the head-related transfer functions are derived
-            on your machine, which takes a few seconds.
-
-            Head tracking is verified on AirPods Pro 3. Yaw polarity is not yet
-            established per session, so the stage may occasionally track the
-            wrong way — which is why the feature is opt-in.
+            Optional spatial playback needs PipeWire, WirePlumber,
+            libmysofa and a local SOFA profile. Select the Auricle
+            virtual sink in the player. Calibrate after each reconnection
+            before using head tracking. Sensor support is experimental.

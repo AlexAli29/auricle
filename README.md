@@ -1,5 +1,33 @@
 # Auricle
 
+## Auricle 2.0 preview
+
+The native Rust client uses GPUI on Linux. It shares the per-user Go daemon
+and existing settings with the GTK client. Experimental features include
+head tracking and a private AirPods Pro 3 workout channel. Physical pulse
+acquisition still needs verification. See
+[verification status](docs/auricle-v2/STATUS.md) and
+[device capabilities](docs/auricle-v2/DEVICE_CAPABILITIES.md).
+
+~~~sh
+make desktop
+desktop/target/release/auricle-desktop --sim
+# For a local install with both clients
+scripts/install-v2.sh
+systemctl --user daemon-reload
+systemctl --user enable --now auricled auricle-agent
+~~~
+
+Launch **Auricle 2** or run `auricle-desktop --quick`. The original
+`auricle` command starts GTK. Use Ctrl+1 through Ctrl+6 to navigate.
+For builds, upgrades, packaging, and removal see
+[Install](docs/auricle-v2/INSTALL.md). The
+[desktop agent](docs/auricle-v2/DESKTOP.md) handles optional HUD and profiles.
+The [simulation guide](docs/auricle-v2/TESTING.md) covers replay, visual
+checks, and the independent hardware validation path.
+
+## Original GTK client
+
 **A polished AirPods experience for the Linux desktop.**
 
 Auricle gives AirPods-family earbuds the first-party treatment GNOME never
@@ -26,14 +54,14 @@ GTK4/libadwaita app (`auricle`) renders whatever the service reports, over a
 local Unix socket. Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
 [docs/PROTOCOL.md](docs/PROTOCOL.md), [docs/IPC.md](docs/IPC.md).
 
-Verified on Ubuntu 24.04 (GNOME 46, Wayland, BlueZ 5.72, PipeWire 1.0) with
+The original GTK release was verified on Ubuntu 24.04 (GNOME 46, Wayland, BlueZ 5.72, PipeWire 1.0) with
 AirPods Pro 3, including live battery/ear/noise-mode data.
 
 ## Install
 
 Requirements: Linux with BlueZ ≥ 5.60 and systemd; GTK 4.14+ and libadwaita
 1.5+ with PyGObject for the UI (preinstalled on Ubuntu 24.04+ GNOME); Go
-1.24+ only to build.
+1.26.5+ to build the daemon.
 
 ```sh
 make            # builds bin/auricled

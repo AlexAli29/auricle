@@ -9,3 +9,6 @@ ui/dev-screenshots/
 .claude/
 
 /desktop/target/
+/packaging/src/
+/packaging/pkg/
+/packaging/*.pkg.tar.*

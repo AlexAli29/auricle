@@ -1,0 +1,24 @@
+[Desktop Entry]
+Type=Application
+Name=Auricle 2
+GenericName=AirPods Controls
+GenericName[ru]=Управление AirPods
+Comment=Battery, listening modes, spatial audio and workouts
+Comment[ru]=Заряд, режимы прослушивания, пространственный звук и тренировки
+Exec=auricle-desktop
+Icon=dev.auricle.Auricle
+Terminal=false
+Categories=AudioVideo;Audio;
+Keywords=AirPods;Bluetooth;Headphones;Battery;Spatial;ANC;
+StartupWMClass=dev.auricle.Desktop
+Actions=Quick;Simulator;
+
+[Desktop Action Quick]
+Name=Quick Controls
+Name[ru]=Быстрые действия
+Exec=auricle-desktop --quick
+
+[Desktop Action Simulator]
+Name=Simulator
+Name[ru]=Симулятор
+Exec=auricle-desktop --sim

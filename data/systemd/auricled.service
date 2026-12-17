@@ -1,6 +1,6 @@
 [Unit]
 Description=Auricle earbud service (AirPods battery, controls and auto-pause)
-Documentation=https://github.com/auricle-project/auricle
+Documentation=https://github.com/AlexAli29/auricle
 # The service needs the session D-Bus; default.target starts it with the
 # graphical session for desktop users.
 After=graphical-session.target

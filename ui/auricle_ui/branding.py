@@ -6,4 +6,4 @@ import os
 # the real app (GApplication enforces single-instance per application id).
 APP_ID: str = os.environ.get("AURICLE_APP_ID", "dev.auricle.Auricle")
 PRODUCT_NAME: str = "Auricle"
-VERSION: str = "0.1.0"
+VERSION: str = "2.0.0-alpha.1"

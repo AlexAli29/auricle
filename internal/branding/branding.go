@@ -23,7 +23,7 @@ const (
 	AppID = "dev.auricle.Auricle"
 
 	// Version is the product version, stamped into diagnostics and IPC.
-	Version = "0.1.1"
+	Version = "2.0.0-alpha.1"
 
 	// SocketDir is the directory (under XDG_RUNTIME_DIR) holding the IPC socket.
 	SocketDir = "auricle"

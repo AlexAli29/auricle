@@ -1,0 +1,28 @@
+# Run makepkg in packaging/ inside a local checkout.
+pkgname=auricle
+pkgver=2.0.0alpha1
+pkgrel=1
+pkgdesc="Native AirPods integration with spatial audio, GPUI and GTK controls"
+url="https://github.com/AlexAli29/auricle"
+arch=('x86_64' 'aarch64')
+license=('MIT')
+depends=('bluez' 'python-gobject' 'gtk4' 'libadwaita' 'libxcb' 'libxkbcommon-x11' 'vulkan-icd-loader' 'wayland' 'gcc-libs')
+makedepends=('go' 'rust' 'pkgconf' 'clang')
+optdepends=('libmysofa: binaural playback' 'pipewire-audio: Bluetooth audio' 'wireplumber: audio profiles' 'libpulse: balance and automation' 'pipewire: spatial test playback')
+options=('!lto')
+
+build() {
+    cd "$startdir/.."
+    make desktop build
+}
+
+check() {
+    cd "$startdir/.."
+    go test ./cmd/... ./internal/...
+    cargo test --locked --manifest-path desktop/Cargo.toml
+}
+
+package() {
+    cd "$startdir/.."
+    make install-v2 PREFIX=/usr DESTDIR="$pkgdir"
+}

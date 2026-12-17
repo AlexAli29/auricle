@@ -154,3 +154,40 @@ go vet ./internal/desktop ./cmd/auricle-agent
 **Integration verified** для записи из тестового IPC-снимка. Тесты
 дополнительно проверяют отсутствие сбора до согласия, нулевой уровень,
 точный состав JSON, права файла, независимый разряд, пропуски и лимиты.
+
+## Waybar и клавиатура
+
+Включите custom/auricle в нужный список модулей Waybar. Пример для установки с исполняемыми файлами в PATH.
+
+~~~json
+{
+  "custom/auricle": {
+    "return-type": "json",
+    "exec": "auricle-desktop --waybar",
+    "interval": 30,
+    "on-click": "auricle-desktop --quick",
+    "on-click-right": "auricle-desktop"
+  }
+}
+~~~
+
+`--waybar` исключает недоступные показания. CLI принимает метод и JSON по [IPC](../IPC.md), например `auricle-desktop --call get_state`. Для показа конкретной пары задайте `--device ADDRESS`. При исчезновении адреса клиент не подставляет другие наушники. Клавиши Ctrl+1…6 меняют разделы, Ctrl+7 открывает симулятор в SIM, Esc отменяет редактирование или закрывает окно. Для вызова панели вне приложения назначьте команду `auricle-desktop --quick` в композиторе.
+
+## Положение HUD
+
+Клиент задаёт флаг focus=false, идентификатор dev.auricle.Hud и запрашиваемое расположение у GPUI. Wayland может игнорировать координаты и фокус для обычного окна. Для Hyprland с Lua можно применить такие [правила окон](https://wiki.hypr.land/configuring/core/rules/window-rules/) вручную. Конфигурация композитора при установке не меняется.
+
+~~~lua
+hl.window_rule({
+    match = { class = "^dev[.]auricle[.]Hud$" },
+    float = true,
+    no_focus = true,
+    center = true,
+})
+hl.window_rule({
+    match = { class = "^dev[.]auricle[.]Quick$" },
+    float = true,
+})
+~~~
+
+В Sway стенд использует no_focus для HUD. На остальных системах поведение конкретного композитора не подтверждено. При отсутствии подходящей политики размещения оставьте HUD выключенным и используйте штатное уведомление о подключении.
