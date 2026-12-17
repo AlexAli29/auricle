@@ -59,8 +59,9 @@ type Daemon struct {
 	stop    context.CancelFunc
 	rootCtx context.Context
 
-	mu      sync.Mutex
-	devices map[string]*deviceRuntime // key: uppercase address
+	mu               sync.Mutex
+	devices          map[string]*deviceRuntime // key: uppercase address
+	manualDisconnect map[string]bool           // survives a BlueZ restart
 
 	// bcastMu serializes snapshot+dedup+send end-to-end so an older state
 	// can never be broadcast after (and overwrite) a newer one.
@@ -81,6 +82,8 @@ type deviceRuntime struct {
 	bt    bluetooth.Device
 	model airpods.Model
 
+	autoAttempts int
+	nextAttempt  time.Time
 	connecting   bool
 	aapConnected bool
 	aapClient    *aap.Client
@@ -151,17 +154,18 @@ func New(log *slog.Logger, store *settings.Store) (*Daemon, error) {
 		return nil, fmt.Errorf("notifications: %w", err)
 	}
 	d := &Daemon{
-		log:       log,
-		bt:        bt,
-		mediaCtl:  mediaCtl,
-		notifier:  notifier,
-		audioCtl:  audio.NewController(log),
-		store:     store,
-		devices:   make(map[string]*deviceRuntime),
-		effects:   make(chan func(context.Context), 64),
-		ble:       ble.NewScanner(log),
-		batteries: newBatteryStore(log),
-		spatial:   spatial.NewController(log),
+		log:              log,
+		bt:               bt,
+		mediaCtl:         mediaCtl,
+		notifier:         notifier,
+		audioCtl:         audio.NewController(log),
+		store:            store,
+		devices:          make(map[string]*deviceRuntime),
+		manualDisconnect: make(map[string]bool),
+		effects:          make(chan func(context.Context), 64),
+		ble:              ble.NewScanner(log),
+		batteries:        newBatteryStore(log),
+		spatial:          spatial.NewController(log),
 	}
 	d.server = ipc.NewServer(log, func() any { return d.fullState() })
 	d.registerHandlers()
@@ -256,14 +260,6 @@ func (d *Daemon) deviceLoop(ctx context.Context) {
 	resync := time.NewTicker(30 * time.Second)
 	defer resync.Stop()
 
-	// The sound stage must return to centre within spatial.Idle of the pose
-	// stream going quiet, so this ticker is deliberately much faster than the
-	// resync one. Sharing resync's 30s cadence made spatial.Idle a lie: a
-	// dropped sensor stream left the stage frozen off to one side for up to
-	// half a minute.
-	stage := time.NewTicker(time.Second)
-	defer stage.Stop()
-
 	// The renderer owns a child process and a virtual sink; both must go when
 	// the daemon does, or the user is left with a phantom output device.
 	defer func() {
@@ -276,15 +272,9 @@ func (d *Daemon) deviceLoop(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-stage.C:
-			// Ease the sound stage back to centre if the pose stream has gone
-			// quiet, so a dropped sensor connection does not leave it frozen
-			// off to one side with no visible cause.
-			d.spatial.Tick()
 		case <-resync.C:
-			for _, dev := range d.bt.Devices() {
-				d.handleDeviceUpdate(ctx, dev)
-			}
+			d.reconcileDevices(ctx, d.bt.Devices())
+			d.tryAutoConnect(ctx, time.Now())
 			d.broadcastState()
 		case ev, ok := <-d.bt.Events():
 			if !ok {
@@ -304,6 +294,7 @@ func (d *Daemon) deviceLoop(ctx context.Context) {
 func (d *Daemon) handleDeviceUpdate(ctx context.Context, dev bluetooth.Device) {
 	model, isAirPods := airpods.Identify(dev.Modalias, displayName(dev))
 	if !isAirPods || !dev.Paired {
+		d.handleDeviceRemoved(dev)
 		return
 	}
 	key := strings.ToUpper(dev.Address)
@@ -331,6 +322,8 @@ func (d *Daemon) handleDeviceUpdate(ctx context.Context, dev bluetooth.Device) {
 	rt.model = model
 	if dev.Connected {
 		rt.connecting = false
+		rt.autoAttempts = 0
+		rt.nextAttempt = time.Time{}
 	}
 	startAAP := dev.Connected && rt.aapCancel == nil
 	dropAAP := !dev.Connected && rt.aapCancel != nil
@@ -338,6 +331,8 @@ func (d *Daemon) handleDeviceUpdate(ctx context.Context, dev bluetooth.Device) {
 	if dropAAP {
 		cancel = rt.aapCancel
 		rt.aapCancel = nil
+		d.resetLiveState(rt)
+		rt.nextAttempt = time.Now().Add(5 * time.Second)
 	}
 	d.mu.Unlock()
 
@@ -349,14 +344,15 @@ func (d *Daemon) handleDeviceUpdate(ctx context.Context, dev bluetooth.Device) {
 		rt.awaitingFirstReport = true
 		d.mu.Unlock()
 		go d.runAAPSession(aapCtx, key)
-		go d.refreshAudioProfile(ctx, key)
+		go d.refreshAudioProfile(aapCtx, key)
 	case dropAAP:
 		cancel()
-		d.mu.Lock()
-		d.resetLiveState(rt)
-		d.mu.Unlock()
 	}
 
+	if !dev.Connected && (!known || dropAAP) && d.store.Get().AutoConnect {
+		// Give BlueZ time to populate the complete paired list on login.
+		time.AfterFunc(5*time.Second, func() { d.tryAutoConnect(ctx, time.Now()) })
+	}
 	if !wasConnected && dev.Connected {
 		d.log.Info("device connected", "address", dev.Address)
 	}
@@ -369,10 +365,12 @@ func (d *Daemon) handleDeviceRemoved(dev bluetooth.Device) {
 	d.mu.Lock()
 	rt, known := d.devices[key]
 	var cancel context.CancelFunc
-	if known {
-		cancel = rt.aapCancel
-		delete(d.devices, key)
+	if !known || rt.bt.Path != dev.Path {
+		d.mu.Unlock()
+		return
 	}
+	cancel = rt.aapCancel
+	delete(d.devices, key)
 	d.mu.Unlock()
 	if cancel != nil {
 		cancel()
@@ -391,7 +389,13 @@ func (d *Daemon) resetLiveState(rt *deviceRuntime) {
 	rt.ear = ipc.EarState{Primary: "unknown", Secondary: "unknown"}
 	rt.inEarCount = -1
 	rt.noiseMode = aap.NoiseModeUnknown
-	rt.audioProfile = audio.ProfileUnknown
+	if !rt.bt.Connected {
+		rt.audioProfile = audio.ProfileUnknown
+	}
+	for _, c := range []*ipc.ComponentBattery{&rt.battery.Left, &rt.battery.Right, &rt.battery.Case} {
+		c.Present = false
+		c.Charging = false
+	}
 }
 
 // runAAPSession keeps one AAP connection alive (with backoff) while the
@@ -412,13 +416,11 @@ func (d *Daemon) runAAPSession(ctx context.Context, key string) {
 			continue
 		}
 		d.log.Info("AAP channel dialed; waiting for device data", "address", key)
-		backoff = 2 * time.Second
-
 		// aapConnected stays false until the device actually sends a frame:
 		// some firmware accepts the channel but never speaks, and the UI
 		// must reflect that honestly ("limited info").
 		d.mu.Lock()
-		if rt := d.devices[key]; rt != nil {
+		if rt := d.devices[key]; rt != nil && ctx.Err() == nil && rt.bt.Connected && rt.bt.Paired {
 			rt.aapClient = client
 		}
 		d.mu.Unlock()
@@ -427,7 +429,8 @@ func (d *Daemon) runAAPSession(ctx context.Context, key string) {
 		runErr := make(chan error, 1)
 		go func() { runErr <- client.Run(ctx) }()
 		for ev := range client.Events() {
-			d.handleAAPEvent(key, ev)
+			backoff = 2 * time.Second
+			d.handleAAPEvent(key, client, ev)
 		}
 		err = <-runErr
 
@@ -447,16 +450,17 @@ func (d *Daemon) runAAPSession(ctx context.Context, key string) {
 				return
 			case <-time.After(backoff):
 			}
+			backoff = min(backoff*2, maxBackoff)
 		}
 	}
 }
 
 // handleAAPEvent applies one accessory frame: state is updated and
 // published synchronously, side effects are queued.
-func (d *Daemon) handleAAPEvent(key string, ev aap.Event) {
+func (d *Daemon) handleAAPEvent(key string, client *aap.Client, ev aap.Event) {
 	d.mu.Lock()
 	rt := d.devices[key]
-	if rt == nil {
+	if rt == nil || rt.aapClient != client || !rt.bt.Paired || !rt.bt.Connected {
 		d.mu.Unlock()
 		return
 	}
@@ -522,8 +526,10 @@ func (d *Daemon) handleAAPEvent(key string, ev aap.Event) {
 				count++
 			}
 		}
-		rt.inEarCount = count
-		earTransition = count
+		if newEar.Primary != "unknown" && newEar.Secondary != "unknown" {
+			rt.inEarCount = count
+			earTransition = count
+		}
 	case ev.PrimaryBud != nil:
 		side := map[aap.Component]string{aap.ComponentLeft: "left", aap.ComponentRight: "right"}[*ev.PrimaryBud]
 		if side != rt.primarySide {
@@ -612,7 +618,6 @@ func (d *Daemon) handleAAPEvent(key string, ev aap.Event) {
 			"opcode", fmt.Sprintf("%#04x", ev.Unknown.Opcode))
 	}
 	name := displayName(rt.bt)
-	pausedByUs := rt.pausedByUs
 	d.mu.Unlock()
 
 	// Publish state FIRST: the UI must never wait on media pausing,
@@ -639,8 +644,15 @@ func (d *Daemon) handleAAPEvent(key string, ev aap.Event) {
 			d.notifier.Send(bg, "low-battery", "Battery low", msg,
 				"battery-caution-symbolic")
 		}
-		if earTransition >= 0 && prevInEarCount >= 0 && earTransition != prevInEarCount {
-			d.handleEarTransition(bg, key, prevInEarCount, earTransition, pausedByUs)
+		if earTransition >= 0 && earTransition != prevInEarCount {
+			// Recheck ownership after earlier queued pause/play effects.
+			d.mu.Lock()
+			current := d.devices[key]
+			resume := current == rt && rt.pausedByUs
+			d.mu.Unlock()
+			if current == rt {
+				d.handleEarTransition(bg, key, prevInEarCount, earTransition, resume)
+			}
 		}
 		d.refreshTray()
 	})
@@ -742,7 +754,7 @@ func (d *Daemon) handleEarTransition(ctx context.Context, key string, prev, now 
 		if shouldPause {
 			d.log.Info("ear removed; pausing media", "in_ear", now)
 			d.mediaCtl.PauseAll(ctx)
-			d.setPausedByUs(key, true)
+			d.setPausedByUs(key, d.mediaCtl.HasPausedPlayers())
 		}
 		return
 	}
@@ -786,7 +798,7 @@ func (d *Daemon) refreshAudioProfile(ctx context.Context, key string) {
 	for attempt := 0; ; attempt++ {
 		profile := d.audioCtl.CurrentProfile(ctx, key)
 		d.mu.Lock()
-		if rt := d.devices[key]; rt != nil {
+		if rt := d.devices[key]; rt != nil && rt.bt.Connected && ctx.Err() == nil {
 			rt.audioProfile = profile
 		}
 		d.mu.Unlock()

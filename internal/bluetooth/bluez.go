@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 )
@@ -107,21 +108,50 @@ func (m *Manager) Run(ctx context.Context) error {
 		return fmt.Errorf("subscribing to PropertiesChanged: %w", err)
 	}
 
+	if err := m.conn.AddMatchSignal(
+		dbus.WithMatchSender("org.freedesktop.DBus"),
+		dbus.WithMatchInterface("org.freedesktop.DBus"),
+		dbus.WithMatchMember("NameOwnerChanged"),
+		dbus.WithMatchArg(0, bluezBus),
+	); err != nil {
+		return fmt.Errorf("subscribing to BlueZ lifecycle: %w", err)
+	}
 	signals := make(chan *dbus.Signal, 64)
 	m.conn.Signal(signals)
-
-	if err := m.loadManagedObjects(ctx); err != nil {
-		return err
+	defer m.conn.RemoveSignal(signals)
+	var retry <-chan time.Time
+	load := func() {
+		timeout, cancel := context.WithTimeout(ctx, 8*time.Second)
+		defer cancel()
+		retry = nil
+		if err := m.loadManagedObjects(timeout); err != nil && ctx.Err() == nil {
+			m.log.Warn("BlueZ unavailable, retrying", "err", err)
+			retry = time.After(10 * time.Second)
+		}
 	}
+	load()
 
 	for {
 		select {
 		case <-ctx.Done():
-			m.conn.RemoveSignal(signals)
 			return ctx.Err()
+		case <-retry:
+			load()
 		case sig, ok := <-signals:
 			if !ok {
 				return fmt.Errorf("system bus signal stream closed")
+			}
+			if sig.Name == "org.freedesktop.DBus.NameOwnerChanged" && len(sig.Body) == 3 && sig.Body[0] == bluezBus {
+				// A departing owner does not emit InterfacesRemoved for
+				// every device. Do not trust its stale pairing records.
+				for _, dev := range m.Devices() {
+					m.remove(dev.Path)
+				}
+				retry = nil
+				if sig.Body[2] != "" {
+					load()
+				}
+				continue
 			}
 			m.handleSignal(sig)
 		}
@@ -186,8 +216,8 @@ func (m *Manager) AdapterState(ctx context.Context) (present, powered bool) {
 
 func (m *Manager) callDevice(ctx context.Context, address, method string) error {
 	dev, ok := m.DeviceByAddress(address)
-	if !ok {
-		return fmt.Errorf("device %s: not found", address)
+	if !ok || !dev.Paired {
+		return fmt.Errorf("device %s: not paired", address)
 	}
 	call := m.conn.Object(bluezBus, dev.Path).CallWithContext(ctx, deviceInterface+"."+method, 0)
 	if call.Err != nil {
@@ -266,7 +296,14 @@ func (m *Manager) applyChange(path dbus.ObjectPath, changed map[string]dbus.Vari
 		m.mu.Unlock()
 		return
 	}
+	before := dev
 	applyProps(&dev, changed)
+	// Ignore RSSI and advertisement churn. The LE scanner handles that
+	// independently without rebuilding state or refreshing the tray.
+	if dev == before {
+		m.mu.Unlock()
+		return
+	}
 	m.devices[path] = dev
 	m.mu.Unlock()
 	m.emit(Event{Kind: DeviceUpdated, Device: dev})

@@ -78,6 +78,23 @@ func (s *Scanner) session(ctx context.Context) error {
 		return fmt.Errorf("subscribing to new devices: %w", err)
 	}
 
+	if err := conn.AddMatchSignal(
+		dbus.WithMatchSender("org.freedesktop.DBus"),
+		dbus.WithMatchInterface("org.freedesktop.DBus"),
+		dbus.WithMatchMember("NameOwnerChanged"),
+		dbus.WithMatchArg(0, bluezBus),
+	); err != nil {
+		return fmt.Errorf("subscribing to BlueZ lifecycle: %w", err)
+	}
+	if err := conn.AddMatchSignal(
+		dbus.WithMatchSender(bluezBus),
+		dbus.WithMatchInterface(propsIface),
+		dbus.WithMatchMember("PropertiesChanged"),
+		dbus.WithMatchArg(0, adapterIface),
+	); err != nil {
+		return fmt.Errorf("subscribing to adapter properties: %w", err)
+	}
+
 	adapter := conn.Object(bluezBus, adapterPath)
 	// LE-only discovery with duplicates: without DuplicateData, BlueZ
 	// coalesces repeats and state changes arrive late.
@@ -112,6 +129,15 @@ func (s *Scanner) session(ctx context.Context) error {
 		case sig, ok := <-signals:
 			if !ok {
 				return fmt.Errorf("system bus signal stream closed")
+			}
+			if sig.Name == "org.freedesktop.DBus.NameOwnerChanged" {
+				return fmt.Errorf("BlueZ restarted")
+			}
+			if sig.Path == adapterPath && len(sig.Body) >= 2 && sig.Body[0] == adapterIface {
+				props, _ := sig.Body[1].(map[string]dbus.Variant)
+				if props["Powered"].Value() == false || props["Discovering"].Value() == false {
+					return fmt.Errorf("adapter discovery stopped")
+				}
 			}
 			s.handleSignal(sig)
 		}

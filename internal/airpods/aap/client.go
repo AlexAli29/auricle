@@ -32,60 +32,78 @@ func Dial(ctx context.Context, address string, log *slog.Logger) (*Client, error
 	if err != nil {
 		return nil, err
 	}
-	fd, err := unix.Socket(unix.AF_BLUETOOTH, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, unix.BTPROTO_L2CAP)
+	fd, err := unix.Socket(unix.AF_BLUETOOTH, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC|unix.SOCK_NONBLOCK, unix.BTPROTO_L2CAP)
 	if err != nil {
 		return nil, fmt.Errorf("creating L2CAP socket: %w", err)
 	}
 	sa := &unix.SockaddrL2{PSM: PSM, Addr: mac, AddrType: unix.BDADDR_BREDR}
 
-	// Connect with a hard deadline: a blocking connect() to a sleeping device
-	// can hang for a long time otherwise.
-	connErr := make(chan error, 1)
-	go func() { connErr <- unix.Connect(fd, sa) }()
 	connectCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	select {
-	case err = <-connErr:
-	case <-connectCtx.Done():
-		unix.Close(fd)
-		// Reap the goroutine. Note: close() does not abort an in-flight
-		// blocking connect(2) on Linux — the syscall holds its own file
-		// reference — so this wait is bounded by the kernel's BT connect
-		// timeout (tens of seconds) in the worst case. Acceptable: it only
-		// delays this session's retry loop, never leaks.
-		<-connErr
-		return nil, fmt.Errorf("connecting to AAP channel: %w", connectCtx.Err())
-	}
-	if err != nil {
+	if err := connect(connectCtx, fd, sa); err != nil {
 		unix.Close(fd)
 		return nil, fmt.Errorf("connecting to AAP channel (PSM %#x): %w", PSM, err)
-	}
-
-	// Non-blocking + os.File integrates the fd with the runtime poller, which
-	// gives us read deadlines and clean interruption on Close.
-	if err := unix.SetNonblock(fd, true); err != nil {
-		unix.Close(fd)
-		return nil, fmt.Errorf("setting non-blocking: %w", err)
 	}
 	c := &Client{
 		file:   os.NewFile(uintptr(fd), "l2cap:"+address),
 		log:    log,
 		events: make(chan Event, 32),
 	}
-	if err := c.init(); err != nil {
+	if err := c.init(ctx); err != nil {
 		c.file.Close()
 		return nil, err
 	}
 	return c, nil
 }
 
+// Non-blocking connect keeps the fd owned by this goroutine, including
+// during cancellation. Closing an fd from another goroutine does not
+// reliably interrupt a blocking Bluetooth connect on Linux.
+func connect(ctx context.Context, fd int, sa unix.Sockaddr) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := unix.Connect(fd, sa); err != unix.EINPROGRESS && err != unix.EINTR {
+		return err
+	}
+	fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLOUT}}
+	for ctx.Err() == nil {
+		n, err := unix.Poll(fds, 100)
+		if err == unix.EINTR {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			continue
+		}
+		status, err := unix.GetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_ERROR)
+		if err != nil {
+			return err
+		}
+		if status != 0 {
+			return unix.Errno(status)
+		}
+		if fds[0].Revents&unix.POLLOUT == 0 {
+			return unix.ECONNABORTED
+		}
+		return ctx.Err()
+	}
+	return ctx.Err()
+}
+
 // init sends the handshake and subscription sequence. The gaps between
 // packets matter: firmware ignores commands that arrive before it has
 // processed the handshake (observed behavior; matches other implementations).
-func (c *Client) init() error {
+func (c *Client) init(ctx context.Context) error {
 	for i, pkt := range [][]byte{Handshake(), SetSpecificFeatures(), RequestNotifications(), HostCapabilities()} {
 		if i > 0 {
-			time.Sleep(300 * time.Millisecond)
+			select {
+			case <-time.After(300 * time.Millisecond):
+			case <-ctx.Done():
+				return ctx.Err()
+			}
 		}
 		if err := c.send(pkt); err != nil {
 			return fmt.Errorf("AAP init: %w", err)
@@ -100,12 +118,14 @@ func (c *Client) Events() <-chan Event { return c.events }
 // Run reads frames until the context is cancelled or the peer disconnects.
 // It always closes the socket and the event channel before returning.
 func (c *Client) Run(ctx context.Context) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	defer close(c.events)
 	defer c.file.Close()
 
 	stop := context.AfterFunc(ctx, func() {
 		// Unblocks the pending read.
-		c.file.SetReadDeadline(time.Unix(0, 1))
+		c.file.Close()
 	})
 	defer stop()
 
@@ -149,6 +169,11 @@ func (c *Client) Run(ctx context.Context) error {
 	first := true
 	buf := make([]byte, 2048)
 	for {
+		// A socket can remain open but silent after suspend or multipoint
+		// handover. Allow three missed five-second refreshes, then redial.
+		if err := c.file.SetReadDeadline(time.Now().Add(18 * time.Second)); err != nil {
+			return fmt.Errorf("AAP read deadline: %w", err)
+		}
 		n, err := c.file.Read(buf)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -165,7 +190,7 @@ func (c *Client) Run(ctx context.Context) error {
 		}
 		ev, err := Parse(buf[:n])
 		if err != nil {
-			c.log.Debug("ignoring malformed AAP frame", "err", err, "frame", fmt.Sprintf("%x", buf[:n]))
+			c.log.Debug("ignoring malformed AAP frame", "err", err)
 			continue
 		}
 		if ev == nil {

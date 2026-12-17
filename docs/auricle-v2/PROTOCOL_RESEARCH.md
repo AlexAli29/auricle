@@ -40,3 +40,28 @@ and record whether 0x08 precedes the next ear notification.
 
 Only protocol facts inform this independent MIT implementation. No GPL
 sources, generated protobufs or third-party assets are included.
+
+## M12 — Recovery
+
+- **Implemented**. On loss of the BlueZ bus name invalidate its paired
+  device mirror. Reload objects when the name returns and re-establish
+  discovery. Device removal and unpairing revoke access. Periodic reconciliation
+  removes vanished entries too. Discovery still uses the primary hci0 adapter.
+- **Simulator verified**. Reuse of an address cannot make an old AAP
+  session's queued frame authoritative. Retain stale percentages while
+  clearing live flags, settings, roles and calibration. Idle sessions are
+  retried after 18 seconds without a packet. Nonblocking L2CAP connection
+  setup has a ten-second timeout, followed by cancellable handshake delays.
+- **Simulator verified**. Global `auto_connect` defaults to false. Only
+  one recognized pair may be known. Try at most three times after login or
+  loss, with a grace period and spaced retries on normal reconciliation.
+  An explicit Auricle disconnect suppresses retries for this address until
+  a manual Auricle connect or daemon restart. Disconnection elsewhere
+  cannot be distinguished from a radio failure.
+- **Implemented**. Ignore RSSI-only changes on the classic-device path.
+  Read the auto-pause ownership flag on the serialized effects worker to
+  avoid losing a rapid reinsertion while MPRIS is still pausing.
+
+Checks use `go test -race ./internal/airpods/... ./internal/daemon ./internal/ble ./internal/bluetooth`.
+Socket cancellation uses a local SEQPACKET pair. BlueZ restart,
+suspend/resume and multipoint handover require separate live checks.

@@ -309,32 +309,20 @@ func (d *Daemon) connectionCall(params json.RawMessage, connect bool) (any, *ipc
 		d.mu.Unlock()
 		return nil, &ipc.Error{Code: ipc.CodeDeviceNotFound, Message: "unknown device " + p.Address}
 	}
-	if connect {
-		rt.connecting = true
+	if connect && rt.connecting {
+		d.mu.Unlock()
+		return nil, nil
 	}
+	if connect {
+		delete(d.manualDisconnect, key)
+	} else {
+		d.manualDisconnect[key] = true
+	}
+	rt.autoAttempts = 0
+	rt.connecting = connect
 	d.mu.Unlock()
 	d.broadcastState()
-
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-		defer cancel()
-		var err error
-		if connect {
-			err = d.bt.Connect(ctx, key)
-		} else {
-			err = d.bt.Disconnect(ctx, key)
-		}
-		if err != nil {
-			d.log.Warn("connection call failed", "address", key, "connect", connect, "err", err)
-			d.server.Broadcast("error", map[string]string{"message": err.Error()})
-		}
-		d.mu.Lock()
-		if rt := d.devices[key]; rt != nil {
-			rt.connecting = false
-		}
-		d.mu.Unlock()
-		d.broadcastState()
-	}()
+	go d.changeConnection(d.rootCtx, key, rt, connect)
 	return nil, nil
 }
 

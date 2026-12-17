@@ -15,6 +15,7 @@ import (
 // Settings holds every user-tunable preference. JSON tags are the wire names
 // used both on disk and over IPC (docs/IPC.md).
 type Settings struct {
+	AutoConnect         bool `json:"auto_connect"`
 	AutoPause           bool `json:"auto_pause"`
 	AutoResume          bool `json:"auto_resume"`
 	PauseOnSingleEar    bool `json:"pause_on_single_ear"`
