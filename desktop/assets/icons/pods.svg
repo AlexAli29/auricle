@@ -1,1 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24"><path d="M8 5a3 3 0 1 0-4 4v9a2 2 0 0 0 4 0V5z M16 5a3 3 0 1 1 4 4v9a2 2 0 0 1-4 0V5z M4 6h1 M19 6h1" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <defs>
+    <g id="ear" fill="black" fill-rule="evenodd">
+      <path d="M8.05 4.05C6.8 3.2 4.65 3.13 3.14 4.1C1.19 5.35.74 7.98 1.59 10.14L5.9 20.05C6.2 20.76 7.01 21.07 7.72 20.77L8.38 20.49C9.05 20.19 9.33 19.38 9.05 18.69L5.72 11.2C6.53 11.42 7.48 11.26 8.05 10.9Z
+               M3.79 5.62A.74.74 0 0 1 4.57 6.71L4.19 7.68A.74.74 0 0 1 2.81 7.14L3.19 6.17Q3.36 5.7 3.79 5.62Z"/>
+      <path d="M9.15 4.82C10.67 4.83 11.12 5.96 11.12 7.5S10.67 10.16 9.15 10.17Z"/>
+    </g>
+  </defs>
+  <use href="#ear"/>
+  <use href="#ear" transform="translate(24 0) scale(-1 1)"/>
+</svg>

@@ -113,7 +113,12 @@ impl Shell {
                         }),
                     )
                     .on_click(cx.listener(move |s, _, _, cx| s.go(idx, cx)))
-                    .child(icon(name, 20. + h * 1.5, color))
+                    .child(
+                        row()
+                            .justify_center()
+                            .size(px(23.))
+                            .child(icon(name, 22. + h, color)),
+                    )
                     .when(unit > 72. || idx == i && unit > 62., |el| {
                         el.child(
                             div()

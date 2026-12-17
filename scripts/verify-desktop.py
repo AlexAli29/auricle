@@ -98,6 +98,21 @@ def shot(name, baseline, product=False):
                           "-format", "%[fx:mean]", "info:"))
         if error > .008:
             raise AssertionError(f"{name}: mean absolute pixel delta {error:.4f}")
+        if name == "pods":
+            # A missing 22 px glyph can pass a whole-window comparison.
+            for i in range(7):
+                region = f"24x24+{58 + 80 * i}+65"
+                delta = float(run("magick", ref, path, "-crop", region, "+repage",
+                                  "-compose", "difference", "-composite",
+                                  "-format", "%[fx:mean]", "info:"))
+                if delta > .025:
+                    raise AssertionError(f"tab {i + 1}: icon pixel delta {delta:.4f}")
+
+
+def select_tab(key):
+    # Each wtype process attaches a fresh keyboard. Allow Sway to advertise
+    # the device to the client before dispatching the first modifier.
+    run("wtype", "-s", "150", "-M", "ctrl", "-s", "40", "-k", key, "-m", "ctrl")
 
 
 def record(name, seconds):
@@ -140,12 +155,12 @@ def main():
                 time.sleep(4.3 if page == "heart" else 1.65)
                 shot(page, args.baseline, page == "pods")
                 if page == "pods":
-                    run("wtype", "-M", "ctrl", "-k", "3", "-m", "ctrl")
+                    select_tab("3")
                     time.sleep(.6)
                     shot("heart-idle", args.baseline)
                     if (OUT / "pods.png").read_bytes() == (OUT / "heart-idle.png").read_bytes():
                         raise AssertionError("keyboard navigation failed")
-                    run("wtype", "-M", "ctrl", "-k", "1", "-m", "ctrl")
+                    select_tab("1")
                     time.sleep(.8)
                     status = Path(f"/proc/{process.pid}/smaps_rollup").read_text()
                     print([s for s in status.splitlines() if s.startswith(("Rss:", "Pss:"))])
