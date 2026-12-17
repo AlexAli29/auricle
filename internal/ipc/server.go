@@ -33,6 +33,8 @@ type Server struct {
 	clients map[*client]struct{}
 }
 
+type clientKey struct{}
+
 type client struct {
 	conn   net.Conn
 	outbox chan []byte
@@ -124,8 +126,22 @@ func (s *Server) Broadcast(event string, data any) {
 	}
 }
 
+// Send delivers a private event only to the client that owns a handler
+// context. In particular workout samples must not enter Broadcast.
+func (s *Server) Send(ctx context.Context, event string, data any) {
+	c, _ := ctx.Value(clientKey{}).(*client)
+	if c == nil || ctx.Err() != nil {
+		return
+	}
+	s.enqueue(c, Event{Event: event, Data: data})
+}
+
 func (s *Server) serveClient(ctx context.Context, conn net.Conn) {
 	c := &client{conn: conn, outbox: make(chan []byte, 256)}
+	ctx, cancel := context.WithCancel(context.WithValue(ctx, clientKey{}, c))
+	defer cancel()
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
 
 	// Snapshot and registration happen under one lock so no broadcast can
 	// fall between them (it would be missing from both the snapshot and
@@ -150,9 +166,8 @@ func (s *Server) serveClient(ctx context.Context, conn net.Conn) {
 	}()
 
 	// Writer: single goroutine owns the connection's write side.
-	writerDone := make(chan struct{})
 	go func() {
-		defer close(writerDone)
+		defer conn.Close()
 		for raw := range c.outbox {
 			if _, err := conn.Write(raw); err != nil {
 				return
@@ -198,7 +213,11 @@ func (s *Server) dispatch(ctx context.Context, c *client, req Request) {
 }
 
 func (s *Server) reply(c *client, resp Response) {
-	raw, err := json.Marshal(resp)
+	s.enqueue(c, resp)
+}
+
+func (s *Server) enqueue(c *client, msg any) {
+	raw, err := json.Marshal(msg)
 	if err != nil {
 		s.log.Error("encoding response", "err", err)
 		return

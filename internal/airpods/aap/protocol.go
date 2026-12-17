@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"fmt"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -41,6 +42,7 @@ const (
 // Settings identifiers (first payload byte of an opSettings frame). Booleans
 // use 0x01 = enabled, 0x02 = disabled.
 const (
+	SettingHeartRate             = 0x30
 	SettingListeningModes        = 0x1A
 	SettingCallManagement        = 0x24
 	SettingSleepDetection        = 0x35
@@ -233,6 +235,8 @@ func (p EarPlacement) String() string {
 
 // Event is a decoded inbound AAP message. Exactly one field is non-zero.
 type Event struct {
+	Heart        *HeartSample
+	HeartService byte
 	Head         *HeadSample
 	HandshakeAck bool
 	Battery      []BatteryReading
@@ -412,32 +416,24 @@ const (
 // still unestablished, so the axes are exposed as counts and only the
 // relationships that were actually measured are named.
 type HeadSample struct {
-	Axes [6]int16
+	Sequence   uint64
+	ReceivedAt time.Time
+	yawRate    int16
+	Axes       [6]int16
 
-	// Raw is the whole frame. Only 12 of the 58 payload bytes have been
-	// identified; the rest are kept so the remainder can be searched for
-	// the rotation sensor that the decoded axes do not provide.
+	// Raw preserves the original motion frame for calibration tools.
 	Raw []byte
 }
 
-// yawRateOffset is where a turn-responsive int16 sits in the frame. Found
+// YawRate returns the turn-responsive int16 at motion payload offset 26. Found
 // by scanning every offset under several encodings for a field that reacts
 // to turning far more than to tilting: it repeated across three runs with a
 // turn gain of 33–45× resting noise versus 3–5× for tilt. Opposite turns
 // integrate to opposite signs (+888 / -398 for 90° left/right), and it
 // settles back toward zero when the head stops — so it is a rotation RATE,
 // not a heading. None of the six decoded axes carries this.
-const yawRateOffset = 49
-
-// YawRate returns the turn-rate field, in raw counts. It is zero when the
-// head is still, so heading requires integration and drift correction (see
-// internal/headtrack). ok is false when the frame is too short.
 func (s HeadSample) YawRate() (int16, bool) {
-	if len(s.Raw) < yawRateOffset+2 {
-		return 0, false
-	}
-	return int16(uint16(s.Raw[yawRateOffset]) |
-		uint16(s.Raw[yawRateOffset+1])<<8), true
+	return s.yawRate, len(s.Raw) > 0
 }
 
 // Pitch returns the accelerometer axis that responds to nodding.
@@ -453,15 +449,6 @@ func HeadTrackingStart() []byte {
 }
 
 // SensorFeatureStart requests a sensor stream by feature number.
-//
-// The accessory carries more sensors than head tracking -- AirPods Pro 3 add
-// optical heart rate -- and this opcode's feature selector is how a stream is
-// chosen. Which numbers are valid is not documented and not guessable: 16
-// yields head tracking while the widely documented 14 is refused, which is
-// how 16 was found in the first place. Exposed so the selector can be swept
-// and acceptance judged by whether frames actually arrive (see
-// scripts/sensor-scan.py); an accepted-but-unknown stream is then a decode
-// problem rather than a discovery one.
 func SensorFeatureStart(feature uint64) []byte {
 	cfg, _ := hex.DecodeString(headTrackingRate)
 	inner := protoVarint(1, feature)
@@ -507,26 +494,6 @@ func appendVarint(dst []byte, v uint64) []byte {
 		v >>= 7
 	}
 	return append(dst, byte(v))
-}
-
-// headSampleOffset is where the six sensor axes begin within a stream
-// frame, determined from live captures: the values there move smoothly
-// between consecutive samples, unlike the counters and identifiers around
-// them.
-const headSampleOffset = 61
-
-// parseHeadTracking decodes a sensor frame; ok is false for the shorter
-// status replies that share this opcode.
-func parseHeadTracking(pkt []byte) (*HeadSample, bool) {
-	if len(pkt) < headSampleOffset+12 {
-		return nil, false
-	}
-	s := HeadSample{Raw: clone(pkt)}
-	for i := range s.Axes {
-		off := headSampleOffset + i*2
-		s.Axes[i] = int16(uint16(pkt[off]) | uint16(pkt[off+1])<<8)
-	}
-	return &s, true
 }
 
 // --- Inbound parsing ---
@@ -602,11 +569,10 @@ func Parse(pkt []byte) (*Event, error) {
 	case opMetadata:
 		return &Event{Metadata: parseMetadata(payload)}, nil
 	case opHeadTracking:
-		if sample, ok := parseHeadTracking(pkt); ok {
-			return &Event{Head: sample}, nil
+		if ev, err := parseSensor(pkt); err != nil || ev != nil {
+			return ev, err
 		}
-		// Short frames on this opcode are status replies, not samples.
-		return &Event{Unknown: &UnknownEvent{Opcode: opcode, Payload: clone(payload)}}, nil
+		return &Event{Unknown: &UnknownEvent{Opcode: opcode}}, nil
 	default:
 		return &Event{Unknown: &UnknownEvent{Opcode: opcode, Payload: clone(payload)}}, nil
 	}

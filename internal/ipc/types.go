@@ -61,17 +61,19 @@ type SpatialState = spatial.Status
 
 // DeviceState mirrors docs/IPC.md.
 type DeviceState struct {
-	Address      string       `json:"address"`
-	Name         string       `json:"name"`
-	Model        string       `json:"model"`
-	ModelKind    string       `json:"model_kind"`
-	Paired       bool         `json:"paired"`
-	Connected    bool         `json:"connected"`
-	Connecting   bool         `json:"connecting"`
-	AAPConnected bool         `json:"aap_connected"`
-	Battery      BatteryState `json:"battery"`
-	Ear          EarState     `json:"ear"`
-	NoiseMode    string       `json:"noise_mode"`
+	Address          string       `json:"address"`
+	Name             string       `json:"name"`
+	Model            string       `json:"model"`
+	ModelKind        string       `json:"model_kind"`
+	Paired           bool         `json:"paired"`
+	Connected        bool         `json:"connected"`
+	Connecting       bool         `json:"connecting"`
+	HeartRateEnabled bool         `json:"heart_rate_enabled"`
+	HeartRateService byte         `json:"heart_rate_service,omitempty"`
+	AAPConnected     bool         `json:"aap_connected"`
+	Battery          BatteryState `json:"battery"`
+	Ear              EarState     `json:"ear"`
+	NoiseMode        string       `json:"noise_mode"`
 	// WornSide / StowedSide name the physical earbud that is out of the
 	// case and the one inside it ("left", "right", or "" when unknown).
 	WornSide   string `json:"worn_side"`
@@ -118,6 +120,7 @@ type EarState struct {
 
 // Capabilities mirrors airpods.Capabilities on the wire.
 type Capabilities struct {
+	HeartRate             bool `json:"heart_rate"`
 	NoiseControl          bool `json:"noise_control"`
 	AdaptiveMode          bool `json:"adaptive_mode"`
 	EarDetection          bool `json:"ear_detection"`

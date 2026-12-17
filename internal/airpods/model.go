@@ -18,6 +18,7 @@ const (
 
 // Capabilities describes what a model supports.
 type Capabilities struct {
+	HeartRate             bool `json:"heart_rate"`
 	NoiseControl          bool `json:"noise_control"`
 	AdaptiveMode          bool `json:"adaptive_mode"`
 	EarDetection          bool `json:"ear_detection"`
@@ -56,7 +57,7 @@ var modelsByProduct = map[uint16]Model{
 	0x2014: {"AirPods Pro (2nd generation)", KindAirPodsPro, Capabilities{NoiseControl: true, AdaptiveMode: true, EarDetection: true, HeadTracking: true, ConversationAwareness: true}},
 	0x2024: {"AirPods Pro (2nd generation)", KindAirPodsPro, Capabilities{NoiseControl: true, AdaptiveMode: true, EarDetection: true, HeadTracking: true, ConversationAwareness: true}},
 	// 0x2027 verified locally: reports model number A3064 (AirPods Pro 3).
-	0x2027: {"AirPods Pro 3", KindAirPodsPro, Capabilities{NoiseControl: true, AdaptiveMode: true, EarDetection: true, HeadTracking: true, ConversationAwareness: true}},
+	0x2027: {"AirPods Pro 3", KindAirPodsPro, Capabilities{HeartRate: true, NoiseControl: true, AdaptiveMode: true, EarDetection: true, HeadTracking: true, ConversationAwareness: true}},
 	0x200A: {"AirPods Max", KindAirPodsMax, Capabilities{NoiseControl: true, EarDetection: true, HeadTracking: true}},
 	0x201F: {"AirPods Max", KindAirPodsMax, Capabilities{NoiseControl: true, EarDetection: true, HeadTracking: true}},
 	0x2032: {"AirPods 4", KindAirPods, Capabilities{EarDetection: true, HeadTracking: true}},

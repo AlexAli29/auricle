@@ -27,7 +27,7 @@ type Client struct {
 
 // Dial opens the L2CAP control channel to the device (which must already be
 // classic-connected via BlueZ) and performs the protocol handshake.
-func Dial(ctx context.Context, address string, log *slog.Logger) (*Client, error) {
+func Dial(ctx context.Context, address string, log *slog.Logger, pro3 bool) (*Client, error) {
 	mac, err := parseMAC(address)
 	if err != nil {
 		return nil, err
@@ -35,6 +35,16 @@ func Dial(ctx context.Context, address string, log *slog.Logger) (*Client, error
 	fd, err := unix.Socket(unix.AF_BLUETOOTH, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC|unix.SOCK_NONBLOCK, unix.BTPROTO_L2CAP)
 	if err != nil {
 		return nil, fmt.Errorf("creating L2CAP socket: %w", err)
+	}
+	if pro3 {
+		if err := requestLinkSecurity(fd); err != nil {
+			unix.Close(fd)
+			return nil, fmt.Errorf("requesting paired link security: %w", err)
+		}
+		if err := requestSensorMTU(fd); err != nil {
+			// Battery and controls still work at the default receive MTU.
+			log.Warn("cannot request L2CAP sensor MTU", "err", err)
+		}
 	}
 	sa := &unix.SockaddrL2{PSM: PSM, Addr: mac, AddrType: unix.BDADDR_BREDR}
 
@@ -44,16 +54,18 @@ func Dial(ctx context.Context, address string, log *slog.Logger) (*Client, error
 		unix.Close(fd)
 		return nil, fmt.Errorf("connecting to AAP channel (PSM %#x): %w", PSM, err)
 	}
-	c := &Client{
-		file:   os.NewFile(uintptr(fd), "l2cap:"+address),
-		log:    log,
-		events: make(chan Event, 32),
-	}
-	if err := c.init(ctx); err != nil {
+	c := NewClient(os.NewFile(uintptr(fd), "l2cap:"+address), log)
+	if err := c.init(ctx, pro3); err != nil {
 		c.file.Close()
 		return nil, err
 	}
 	return c, nil
+}
+
+// NewClient takes ownership of an already connected, nonblocking packet
+// transport. Dial also negotiates features before returning the client.
+func NewClient(file *os.File, log *slog.Logger) *Client {
+	return &Client{file: file, log: log, events: make(chan Event, 32)}
 }
 
 // Non-blocking connect keeps the fd owned by this goroutine, including
@@ -96,8 +108,13 @@ func connect(ctx context.Context, fd int, sa unix.Sockaddr) error {
 // init sends the handshake and subscription sequence. The gaps between
 // packets matter: firmware ignores commands that arrive before it has
 // processed the handshake (observed behavior; matches other implementations).
-func (c *Client) init(ctx context.Context) error {
-	for i, pkt := range [][]byte{Handshake(), SetSpecificFeatures(), RequestNotifications(), HostCapabilities()} {
+func (c *Client) init(ctx context.Context, pro3 bool) error {
+	hello := Handshake()
+	if pro3 {
+		// AACP 1.3 service 4 publishes the extended sensor descriptors.
+		hello[6] = 3
+	}
+	for i, pkt := range [][]byte{hello, SetSpecificFeatures(), RequestNotifications(), HostCapabilities()} {
 		if i > 0 {
 			select {
 			case <-time.After(300 * time.Millisecond):
@@ -188,6 +205,7 @@ func (c *Client) Run(ctx context.Context) error {
 			first = false
 			close(gotFirst)
 		}
+		arrived := time.Now()
 		ev, err := Parse(buf[:n])
 		if err != nil {
 			c.log.Debug("ignoring malformed AAP frame", "err", err)
@@ -195,6 +213,12 @@ func (c *Client) Run(ctx context.Context) error {
 		}
 		if ev == nil {
 			continue
+		}
+		if ev.Head != nil {
+			ev.Head.ReceivedAt = arrived
+		}
+		if ev.Heart != nil {
+			ev.Heart.ReceivedAt = arrived
 		}
 		select {
 		case c.events <- *ev:
@@ -231,6 +255,16 @@ func (c *Client) SetHeadTracking(enabled bool) error {
 		return c.send(HeadTrackingStart())
 	}
 	return c.send(HeadTrackingStop())
+}
+
+// SetHeartRate configures the interval of the advertised optical service.
+// Do not override the owner's persistent HRM privacy setting (0x30).
+func (c *Client) SetHeartRate(service byte, enabled bool) error {
+	pkt, err := heartRateFrame(service, enabled)
+	if err != nil {
+		return err
+	}
+	return c.send(pkt)
 }
 
 // SetLevelSetting writes a numeric device setting (e.g. tone volume).

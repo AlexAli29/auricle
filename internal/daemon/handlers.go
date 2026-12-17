@@ -112,6 +112,7 @@ func (d *Daemon) registerHandlers() {
 	})
 
 	d.registerSpatial(s)
+	s.Handle("set_heart_rate", d.setHeartRate)
 
 	s.Handle("set_device_level", func(ctx context.Context, params json.RawMessage) (any, *ipc.Error) {
 		var p struct {

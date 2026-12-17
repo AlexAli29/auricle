@@ -61,6 +61,7 @@ type Daemon struct {
 
 	mu               sync.Mutex
 	devices          map[string]*deviceRuntime // key: uppercase address
+	workoutMu        sync.Mutex                // serializes sensor writes without holding mu
 	manualDisconnect map[string]bool           // survives a BlueZ restart
 
 	// bcastMu serializes snapshot+dedup+send end-to-end so an older state
@@ -110,6 +111,10 @@ type deviceRuntime struct {
 
 	pausedByUs      bool
 	lowBattNotified map[string]bool // component -> already notified this discharge cycle
+
+	heartService  byte
+	heartDisabled bool
+	workout       *workout
 
 	primarySide  string
 	chargingSide string
@@ -343,7 +348,7 @@ func (d *Daemon) handleDeviceUpdate(ctx context.Context, dev bluetooth.Device) {
 		rt.aapCancel = aapCancel
 		rt.awaitingFirstReport = true
 		d.mu.Unlock()
-		go d.runAAPSession(aapCtx, key)
+		go d.runAAPSession(aapCtx, key, model.Caps.HeartRate)
 		go d.refreshAudioProfile(aapCtx, key)
 	case dropAAP:
 		cancel()
@@ -370,6 +375,7 @@ func (d *Daemon) handleDeviceRemoved(dev bluetooth.Device) {
 		return
 	}
 	cancel = rt.aapCancel
+	rt.clearWorkout()
 	delete(d.devices, key)
 	d.mu.Unlock()
 	if cancel != nil {
@@ -381,6 +387,8 @@ func (d *Daemon) handleDeviceRemoved(dev bluetooth.Device) {
 // resetLiveState clears everything only valid while connected. Battery is
 // kept (last known values are still useful), but live indicators reset.
 func (d *Daemon) resetLiveState(rt *deviceRuntime) {
+	rt.clearWorkout()
+	rt.heartService, rt.heartDisabled = 0, false
 	rt.aapConnected = false
 	rt.aapClient = nil
 	rt.settings, rt.levels, rt.convAwareness = nil, nil, ""
@@ -400,11 +408,11 @@ func (d *Daemon) resetLiveState(rt *deviceRuntime) {
 
 // runAAPSession keeps one AAP connection alive (with backoff) while the
 // device stays Bluetooth-connected.
-func (d *Daemon) runAAPSession(ctx context.Context, key string) {
+func (d *Daemon) runAAPSession(ctx context.Context, key string, pro3 bool) {
 	backoff := 2 * time.Second
 	const maxBackoff = 30 * time.Second
 	for ctx.Err() == nil {
-		client, err := aap.Dial(ctx, key, d.log)
+		client, err := aap.Dial(ctx, key, d.log, pro3)
 		if err != nil {
 			d.log.Warn("AAP dial failed", "address", key, "err", err, "retry_in", backoff)
 			select {
@@ -545,6 +553,14 @@ func (d *Daemon) handleAAPEvent(key string, client *aap.Client, ev aap.Event) {
 		d.log.Debug("setting frame", "address", key,
 			"identifier", fmt.Sprintf("%#02x", ev.Setting.Identifier),
 			"value", fmt.Sprintf("%#02x", ev.Setting.Value))
+		if ev.Setting.Identifier == aap.SettingHeartRate {
+			on, valid := ev.Setting.Bool()
+			rt.heartDisabled = !valid || !on
+			if rt.heartDisabled && rt.workout != nil {
+				owner := rt.workout.owner
+				go d.stopWorkout(key, owner)
+			}
+		}
 		if mode, isNoise := ev.Setting.NoiseMode(); isNoise {
 			rt.noiseMode = mode
 		}
@@ -566,6 +582,19 @@ func (d *Daemon) handleAAPEvent(key string, client *aap.Client, ev aap.Event) {
 				}
 			}
 		}
+	case ev.HeartService != 0:
+		// Newer firmware can advertise both services, but only accept
+		// requests on the newer command endpoint.
+		if rt.model.Caps.HeartRate {
+			rt.heartService = max(rt.heartService, ev.HeartService)
+		}
+	case ev.Heart != nil:
+		owner, msg := rt.heartReport(key, ev.Heart)
+		d.mu.Unlock()
+		if owner != nil {
+			d.server.Send(owner, "heart_rate", msg)
+		}
+		return
 	case ev.Head != nil:
 		// Head samples arrive ~25 Hz. They are pushed as their own light
 		// event rather than folded into the full state, which would make
@@ -882,6 +911,8 @@ func (d *Daemon) fullState() ipc.FullState {
 			Connected:             rt.bt.Connected,
 			Connecting:            rt.connecting,
 			AAPConnected:          rt.aapConnected,
+			HeartRateEnabled:      rt.workout != nil,
+			HeartRateService:      rt.heartService,
 			Battery:               rt.battery,
 			WornSide:              wornSide,
 			StowedSide:            stowedSide,
