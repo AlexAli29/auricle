@@ -96,6 +96,7 @@ impl Shell {
             let (method, params) = match key {
                 "low_battery_threshold" => ("set_settings", json!({key:next})),
                 "intensity" => ("set_spatial_audio", json!({key:next})),
+                "balance" => ("set_balance", json!({"balance":next})),
                 "left" | "right" | "case" => {
                     ("charge", json!({"key":key,"field":"level","value":next}))
                 }
@@ -114,7 +115,9 @@ impl Shell {
         row()
             .gap(px(8.))
             .when(n > min, |el| el.child(change(-step)))
-            .child(div().text_size(px(14.)).child(if n < 0 {
+            .child(div().text_size(px(14.)).child(if key == "balance" {
+                format!("{n:+}")
+            } else if n < 0 {
                 "—".into()
             } else {
                 format!("{n}%")
@@ -210,7 +213,11 @@ impl Shell {
             let active = if key == "lang" {
                 self.ru() == (value == "ru")
             } else {
-                self.prefs[key].as_str().unwrap_or("system") == value
+                self.prefs[key].as_str().unwrap_or(if key == "position" {
+                    "center"
+                } else {
+                    "system"
+                }) == value
             };
             group = group.child(button(format!("{key}-{value}"), title, p, active).on_click(
                 cx.listener(move |s, _, _, cx| {
@@ -328,6 +335,47 @@ impl Shell {
                     cx,
                 )),
         );
+        if self.prefs["hud"] == true {
+            let mut outputs = row().gap(px(5.)).flex_wrap();
+            let list = cx.displays();
+            for (i, out) in list.iter().enumerate() {
+                if let Ok(id) = out.uuid() {
+                    let id = id.to_string();
+                    outputs = outputs.child(
+                        button(
+                            format!("output-{i}"),
+                            format!("{}", i + 1),
+                            p,
+                            self.prefs["display"] == id,
+                        )
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.prefs["display"] = json!(id);
+                            s.save(Job::Preferences(s.prefs.clone()));
+                            cx.notify()
+                        })),
+                    )
+                }
+            }
+            let options = [
+                ("top", self.tr("Top", "Верх")),
+                ("center", self.tr("Center", "Центр")),
+                ("bottom", self.tr("Bottom", "Низ")),
+            ];
+            page = page.child(
+                p.group()
+                    .child(p.item(
+                        self.tr("Position", "Позиция"),
+                        self.choices("position", &options, p, cx),
+                    ))
+                    .when(list.len() > 1, |el| {
+                        el.child(p.item(self.tr("Display", "Монитор"), outputs))
+                    })
+                    .child(p.description(self.tr(
+                        "Wayland may override placement and focus.",
+                        "В Wayland размещение и фокус определяет композитор.",
+                    ))),
+            );
+        }
         let d = self.device().clone();
         if d["aap_connected"] == true {
             let mut group = p.group().child(self.editor(
@@ -393,6 +441,11 @@ impl Shell {
                     "Удержание · минимум два режима",
                 )));
                 for (n, k) in NOISE.into_iter().enumerate() {
+                    if (k == "adaptive" && d["capabilities"]["adaptive_mode"] != true)
+                        || (k == "off" && d["settings"]["allow_off"] == "off")
+                    {
+                        continue;
+                    }
                     let bit = [1, 4, 8, 2][n];
                     let value = bits ^ bit;
                     let ctrl = toggle(if bits & bit != 0 { 1. } else { 0. }, p);
@@ -432,6 +485,44 @@ impl Shell {
                     )
                 }));
                 group = group.child(p.item(self.tr("Audio profile", "Аудиопрофиль"), audio));
+                group = group.child(p.item(
+                    self.tr("Codec and balance", "Кодек и баланс"),
+                    Self::action(
+                        "read-audio",
+                        self.tr("Read", "Запросить"),
+                        false,
+                        "get_audio_controls",
+                        json!({}),
+                        p,
+                        cx,
+                    ),
+                ));
+                if let Some(codecs) = self.audio["codecs"].as_array() {
+                    let mut line = row().flex_wrap().gap(px(5.)).py(px(5.));
+                    for codec in codecs.iter().filter_map(Value::as_str) {
+                        line = line.child(Self::action(
+                            format!("codec-{codec}"),
+                            codec.to_owned(),
+                            self.audio["codec"] == codec,
+                            "set_audio_codec",
+                            json!({"codec":codec}),
+                            p,
+                            cx,
+                        ));
+                    }
+                    if codecs.is_empty() && self.audio["balance"].is_null() {
+                        line = line.child(p.description(
+                            self.tr("No stereo output available", "Стереовыход недоступен"),
+                        ))
+                    }
+                    group = group.child(line);
+                }
+                if let Some(balance) = self.audio["balance"].as_i64() {
+                    group = group.child(p.item(
+                        self.tr("Left / right", "Левый / правый"),
+                        self.stepper("balance", balance, (-100, 100, 10), p, cx),
+                    ));
+                }
             }
             for (k, en, ru) in [
                 ("auto_connect", "Auto-connect", "Автоподключение"),
@@ -477,9 +568,37 @@ impl Shell {
                     self.stepper("low_battery_threshold", n, (5, 50, 5), p, cx),
                 ))
             }
+            group = group.child(self.preference(
+                "battery_history",
+                self.tr(
+                    "Battery history · auricle-agent",
+                    "История заряда · auricle-agent",
+                ),
+                p,
+                cx,
+            ));
             page = page.child(p.heading("Linux")).child(group)
         }
         page
+    }
+    pub fn load_battery(&mut self, cx: &mut Context<Self>) {
+        if self.opts.sim || self.prefs["battery_history"] != true {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async { history::read(&history::directory().join("battery.json")) })
+                .await;
+            let _ = this.update(cx, |s, cx| {
+                match result {
+                    Ok(v) => s.battery = v,
+                    Err(e) => s.notice = e.to_string(),
+                }
+                cx.notify()
+            });
+        })
+        .detach()
     }
     pub fn diagnostics(&self, p: Palette, cx: &Context<Self>) -> Div {
         let mut page = col()
@@ -518,6 +637,55 @@ impl Shell {
                 }),
             ));
         page = page.child(group);
+        if self.prefs["battery_history"] == true
+            && let Some(a) = d["address"].as_str()
+        {
+            let h = &self.battery[a];
+            let mut data = p.group().gap(px(7.));
+            for (part, label) in PARTS.into_iter().zip([
+                self.tr("Left", "Левый"),
+                self.tr("Right", "Правый"),
+                self.tr("Case", "Кейс"),
+            ]) {
+                if let Some(rows) = h[part].as_array()
+                    && let Some(last) = rows.last()
+                {
+                    let remaining = h["remaining_minutes"][part].as_u64().filter(|_| {
+                        d["aap_connected"] == true
+                            && d["battery"][part]["present"] == true
+                            && d["battery"][part]["level"] == last[1]
+                            && d["battery"][part]["charging"] == false
+                            && last[0]
+                                .as_u64()
+                                .is_some_and(|t| now_ms().abs_diff(t) < 900000)
+                    });
+                    let estimate = remaining.map_or(String::new(), |m| {
+                        format!(" ≈ {m} {}", self.tr("min", "мин"))
+                    });
+                    let readings = rows
+                        .iter()
+                        .rev()
+                        .take(7)
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                        .rev()
+                        .filter_map(|v| v[1].as_u64())
+                        .map(|n| n.to_string())
+                        .collect::<Vec<_>>()
+                        .join(" › ");
+                    data = data.child(p.item(
+                        format!("{label}{estimate}"),
+                        p.description(format!("{readings} %")),
+                    ));
+                }
+            }
+            page = page
+                .child(p.heading(self.tr("Recent battery readings", "Последние показания заряда")))
+                .child(data.child(p.description(self.tr(
+                    "Estimates need recent discharge data.",
+                    "Для оценки времени нужны свежие данные о разряде.",
+                ))));
+        }
         if let Some(rows) = self.checks.as_array() {
             let mut list = p.group();
             for item in rows {
@@ -632,7 +800,9 @@ impl Shell {
             }
             let mut row = row().flex_wrap().gap(px(6.)).py(px(8.));
             for k in values {
-                if k == "adaptive" && self.device()["capabilities"]["adaptive_mode"] != true {
+                if k == "adaptive" && self.device()["capabilities"]["adaptive_mode"] != true
+                    || k == "off" && self.device()["settings"]["allow_off"] == "off"
+                {
                     continue;
                 }
                 let label = if k == "a2dp" || k == "hfp" {

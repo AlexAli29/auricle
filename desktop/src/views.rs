@@ -44,8 +44,12 @@ impl Shell {
         let n = if self.opts.sim { 7 } else { 6 };
         let unit = (w - 10.) / n as f32;
         let i = self.opts.page;
-        let x = self.motion.value("tab", i as f32, TAB);
+        let x = self
+            .motion
+            .value("tab", i as f32, TAB)
+            .clamp(0., n as f32 - 1.);
         let press = self.motion.value("press", self.pressed as u8 as f32, PRESS);
+        let stretch = (x - i as f32).abs().min(1.) * unit * 0.08;
         let mut bar = p
             .glass(self.angle)
             .flex()
@@ -58,11 +62,13 @@ impl Shell {
             .child(
                 div()
                     .absolute()
-                    .left(px(5. + unit * x + press * 2.))
+                    .left(px(5. + unit * x + press * 2. - stretch))
                     .top(px(5. + press * 2.))
                     .h(px(51. - press * 4.))
-                    .w(px(unit - press * 4.))
-                    .bg(rgb(p.surface))
+                    .w(px(unit - press * 4. + stretch * 2.))
+                    .bg(p.selection(self.angle))
+                    .border_1()
+                    .border_color(rgba(if p.dark { 0xffffff22 } else { 0xffffffcc }))
                     .rounded(px(17.))
                     .shadow_sm(),
             );
@@ -284,7 +290,10 @@ impl Shell {
             .h(px(76.))
             .flex_none();
         if let Some(index) = active {
-            let x = self.motion.value("noise", index as f32, TAB);
+            let x = self
+                .motion
+                .value("noise", index as f32, TAB)
+                .clamp(0., n - 1.);
             bar = bar.child(
                 div()
                     .absolute()
@@ -425,7 +434,11 @@ impl Shell {
                 ),
         );
         if !quick || hud {
-            page = page.child(self.hero(p, &d, w.min(if hud { 205. } else { 410. })))
+            if d["model_kind"] == "airpods_max" {
+                page = page.child(icon("bluetooth", 84., p.blue))
+            } else {
+                page = page.child(self.hero(p, &d, w.min(if hud { 205. } else { 410. })))
+            }
         }
         page = page.child(self.battery_row(p, &d, w));
         if hud {
@@ -694,6 +707,7 @@ impl Render for Shell {
                                                 .unwrap_or("")
                                                 .into();
                                             s.pose = Value::Null;
+                                            s.audio = Value::Null;
                                             s.edit = None;
                                             cx.notify();
                                         }

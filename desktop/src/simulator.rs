@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 pub fn initial() -> (Value, Value) {
     let mut d = json!({
         "name":"AirPods Pro 3","address":"SIM","model":"AirPods Pro 3","model_kind":"airpods_pro",
-        "paired":true,"connected":true,"aap_connected":true,"noise_mode":"anc","audio_profile":"a2dp",
+        "paired":true,"connected":true,"link":"connected","activity":"idle","codec":"a2dp-sink-aac","balance":0,"aap_connected":true,"noise_mode":"anc","audio_profile":"a2dp",
         "capabilities":{"noise_control":true,"adaptive_mode":true,"heart_rate":true,"head_tracking":true},
         "lid":"open","ear":{"left":"in_ear","right":"in_ear"},
         "settings":{"ear_detection":"on","one_bud_anc":"off","conversation_awareness":"on","adaptive_volume":"off","volume_swipe":"on","allow_off":"on"},
@@ -16,7 +16,7 @@ pub fn initial() -> (Value, Value) {
     }
     (
         json!({"devices":[d],"daemon_version":"SIM","spatial":{"mode":"fixed","available":true,"enabled":true,"active":true,"intensity":80,"layout":"stereo","hrtf":"default","profiles":["default"]}}),
-        json!({"auto_pause":true,"auto_resume":true,"pause_on_single_ear":true,"notify_connect":true,"notify_low_battery":true,"low_battery_threshold":20,"tray_enabled":true,"fast_updates":false}),
+        json!({"auto_connect":false,"auto_pause":true,"auto_resume":true,"pause_on_single_ear":true,"notify_connect":true,"notify_low_battery":true,"low_battery_threshold":20,"tray_enabled":true,"fast_updates":false}),
     )
 }
 
@@ -32,6 +32,15 @@ pub fn change(state: &mut Value, settings: &mut Value, method: &str, p: &Value) 
             }
         }
         "set_noise_mode" => d["noise_mode"] = p["mode"].clone(),
+        "get_audio_controls" | "set_audio_codec" | "set_balance" => {
+            if let Some(codec) = p.get("codec") {
+                d["codec"] = codec.clone()
+            }
+            if let Some(balance) = p.get("balance") {
+                d["balance"] = balance.clone()
+            }
+            return json!({"codecs":["a2dp-sink-aac","a2dp-sink-sbc"],"codec":d["codec"],"balance":d["balance"]});
+        }
         "set_audio_profile" => d["audio_profile"] = p["profile"].clone(),
         "set_device_setting" => {
             d["settings"][k] = json!(if p["enabled"] == true { "on" } else { "off" })

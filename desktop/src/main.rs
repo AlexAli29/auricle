@@ -194,9 +194,30 @@ fn main() -> Result<()> {
         } else {
             (620., 845.)
         };
-        let bounds = Bounds::centered(None, size(px(w), px(h)), cx);
+        let display = if opts.hud {
+            cx.displays().into_iter().find(|d| {
+                d.uuid()
+                    .ok()
+                    .is_some_and(|id| prefs["display"] == id.to_string())
+            })
+        } else {
+            None
+        };
+        let display_id = display.as_ref().map(|d| d.id());
+        let mut bounds = Bounds::centered(display_id, size(px(w), px(h)), cx);
+        if opts.hud
+            && let Some(output) = display.or_else(|| cx.primary_display())
+        {
+            let rect = output.bounds();
+            match prefs["position"].as_str() {
+                Some("top") => bounds.origin.y = rect.top() + px(30.),
+                Some("bottom") => bounds.origin.y = rect.bottom() - px(h + 30.),
+                _ => (),
+            }
+        }
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
+            display_id,
             titlebar: None,
             focus: !opts.hud,
             kind: if opts.hud {
@@ -256,6 +277,8 @@ fn main() -> Result<()> {
                     pending: HashMap::new(),
                     notice: String::new(),
                     checks: Value::Null,
+                    audio: Value::Null,
+                    battery: Value::Null,
                     pose: Value::Null,
                     pose_time: None,
                     workout: Workout::default(),
@@ -316,6 +339,8 @@ struct Shell {
     pending: HashMap<u64, (&'static str, Value)>,
     notice: String,
     checks: Value,
+    audio: Value,
+    battery: Value,
     pose: Value,
     pose_time: Option<Instant>,
     motion: Motion,
@@ -488,6 +513,7 @@ impl Shell {
                 self.state = Value::Null;
                 self.settings = Value::Null;
                 self.checks = Value::Null;
+                self.audio = Value::Null;
                 self.pose = Value::Null;
                 self.end_workout();
                 self.notice = if why.contains("os error 2") && !self.opts.sim {
@@ -501,11 +527,18 @@ impl Shell {
                 match v["event"].as_str() {
                     Some("state") => {
                         let before = self.device()["address"].clone();
+                        let previous_profile = self.device()["audio_profile"].clone();
                         self.state = data.clone();
                         if self.opts.device.is_empty()
                             && let Some(addr) = self.device()["address"].as_str()
                         {
                             self.opts.device = addr.to_owned();
+                        }
+                        if before != self.device()["address"]
+                            || self.device()["connected"] != true
+                            || previous_profile != self.device()["audio_profile"]
+                        {
+                            self.audio = Value::Null;
                         }
                         if before != self.device()["address"] {
                             self.edit = None;
@@ -553,7 +586,15 @@ impl Shell {
     }
     fn response(&mut self, method: &str, p: &Value, result: &Value, cx: &mut Context<Self>) {
         match method {
-            "get_diagnostics" => self.checks = result["checks"].clone(),
+            "get_audio_controls" | "set_audio_codec" | "set_balance"
+                if p["address"] == self.device()["address"] =>
+            {
+                self.audio = result.clone()
+            }
+            "get_diagnostics" => {
+                self.checks = result["checks"].clone();
+                self.load_battery(cx);
+            }
             "set_settings" if !self.opts.sim => self.settings = result.clone(),
             "set_heart_rate" if result["enabled"] == true => {
                 self.workout = Workout {
@@ -595,10 +636,16 @@ impl Shell {
         }
         if self.opts.sim {
             if self.opts.replay.is_some() || self.device().is_null() {
-                self.notice = "Replay · read only".into();
+                self.notice = self
+                    .tr("Replay · read only", "Повтор · только чтение")
+                    .into();
+                cx.notify();
                 return;
             }
             let result = simulator::change(&mut self.state, &mut self.settings, method, &params);
+            if self.workout.start != 0 && self.device()["aap_connected"] != true {
+                self.end_workout()
+            }
             if result.is_null() {
                 self.notice = self.tr("Device required", "Нужно устройство").into()
             } else {

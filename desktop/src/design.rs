@@ -47,6 +47,21 @@ impl Palette {
             }
         }
     }
+    pub fn selection(self, angle: f32) -> Background {
+        if self.solid {
+            return rgb(self.surface).into();
+        }
+        let (top, bottom) = if self.dark {
+            (0x435273, 0x293853)
+        } else {
+            (0xffffff, 0xf3f8ff)
+        };
+        linear_gradient(
+            angle,
+            linear_color_stop(rgb(top), 0.),
+            linear_color_stop(rgb(bottom), 1.),
+        )
+    }
     pub fn glass(self, angle: f32) -> Div {
         let color = if self.dark { 0x383f4fd8 } else { 0xffffffdf };
         let bottom = if self.dark { 0x1a202dec } else { 0xe2eaf6ee };
