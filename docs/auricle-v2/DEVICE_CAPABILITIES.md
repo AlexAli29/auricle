@@ -1,0 +1,55 @@
+# AirPods settings parity · daemon and accessory
+
+The reference device is AirPods Pro 3, BlueZ Apple PID 0x2027. The daemon
+also recognizes AirPods 1–4, Pro and Pro 2, Max and their known revisions
+in [model.go](../../internal/airpods/model.go). Model flags are upper bounds.
+The following table describes IPC and firmware support, independently of
+whether a particular desktop frontend exposes a control.
+
+## M11 — Settings
+
+Only show keys in the current session's `settings` and `levels`. Use
+`set_device_setting` with `{address,key,enabled}` or `set_device_level` with
+`{address,key,value}`. A successful send queues a fresh subscription.
+Wait for an accessory-reported value in `state`. If no matching report
+arrives, the change remains unconfirmed. Missing keys are unsupported,
+including when the control channel is unavailable. No minimum firmware
+versions have been verified locally for the new identifiers.
+
+| Apple setting or operation | Mechanism on Linux | Status and limits |
+|---|---|---|
+| Rename | AAP 0x1A via rename_device | Implemented. BlueZ alias can differ. |
+| Connect, disconnect | BlueZ Device1 | Implemented for paired devices. |
+| Automatic switching between Apple hosts | Apple ecosystem | Not implemented. |
+| Automatic ear detection | ear_detection, 0x0A | Implemented. Sensor state and pause policy are separate. |
+| Pause and resume on one or both buds | MPRIS, auto_pause, auto_resume, pause_on_single_ear | Implemented in software. |
+| Microphone | microphone, 0x01 | Implemented. 0 auto, 1 right, 2 left. Separate from Linux source selection. |
+| Off, ANC, Transparency, Adaptive | set_noise_mode, 0x0D | Implemented for ANC models. Adaptive on Pro 2/3 and 4 ANC. |
+| Allow Off | allow_off, 0x34 | Implemented. May be restricted by hearing protection settings. |
+| ANC with one bud | one_bud_anc, 0x1B | Implemented on reporting models. |
+| Adaptive strength | adaptive_strength, 0x2E | Implemented. 0–100 raw device scale, higher values request stronger cancellation. |
+| Conversation Awareness, Personalized Volume | conversation_awareness 0x28, adaptive_volume 0x26 | Implemented on reporting models. |
+| Loud Sound Reduction, transparency tuning, Conversation Boost, hearing aid and sound adaptation | Additional service, model and region requirements | Not implemented. No hearing protection claims. |
+| Press and hold cycle | listening_modes, 0x1A in control packet | Implemented. Select at least two bits. Off 1, ANC 2, Transparency 4, Adaptive 8. |
+| Custom long press per bud | Requires verified stem configuration | Not implemented. |
+| Swipe, press speed, hold duration, swipe interval | volume_swipe 0x25, press_speed 0x17, hold_duration 0x18, swipe_interval 0x23 | Implemented. Press and hold values 0–2, swipe interval 1–3, smallest is default. |
+| Call mute vs end | mute_on_single_press, 0x24 | Implemented. Single press toggles mute and double ends a call when enabled, reversed when disabled. No application call API implied. |
+| Tone volume | tone_volume, 0x1F | Implemented. 0–100. |
+| Sleep detection, optimized charging | sleep_detection 0x35, optimized_charging 0x3B | Implemented where the accessory reports a boolean. |
+| Case sounds, ear tip fit, per-bud serials | No verified case command, fit result or private disclosure UI | Not implemented. Serial numbers excluded from IPC. |
+| Charging and battery | AAP 0x04, low_battery_threshold | Implemented. Per component, last known levels, local notifications 5–50%. Daemon has no runtime estimate. |
+| Model, firmware | BlueZ, AAP 0x1D | Implemented. Firmware hidden if only a long internal string is available. |
+| A2DP and HFP | set_audio_profile | Implemented in Linux audio stack. Codec choice, balance and EQ are outside AAP. |
+| Nod and shake actions | Motion input, application-specific policy | Not implemented by daemon. |
+| Pulse | [Heart rate](HEART_RATE.md) | Experimental. Requires paired 0x2027 and an explicit workout request. |
+
+New field encoding, enum boundaries, masks and UTF-8 metadata are covered by
+`go test ./internal/airpods/aap`. Firmware echoes and persistence require
+device checks. For each reported setting, save its initial value, send a
+different valid value, observe the next subscription, reconnect, then
+restore and verify the original value.
+
+Sources include [Apple controls](https://support.apple.com/en-ca/guide/airpods/-dev68116dd52/web),
+[Apple accessibility settings](https://support.apple.com/en-euro/guide/iphone/iph345efe861/26/ios/26),
+[LibrePods control identifiers](https://github.com/librepods-org/librepods/blob/62216190dcccfea976b1014b362d89d24667c5c1/android/core/src/main/kotlin/me/kavishdevar/librepods/core/bluetooth/aacp/types/ControlCommand.kt)
+and its [Android device settings](https://github.com/librepods-org/librepods/tree/62216190dcccfea976b1014b362d89d24667c5c1/android/app/src/main/kotlin/me/kavishdevar/librepods/presentation/screens/apple).

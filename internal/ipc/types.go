@@ -93,7 +93,7 @@ type DeviceState struct {
 	// "on" or "off". Absent keys mean the device never reported them, so
 	// frontends should not offer a control for them.
 	Settings map[string]string `json:"settings"`
-	// Levels holds reported 0–100 accessory settings, keyed by wire name
+	// Levels holds reported numeric accessory settings, keyed by wire name
 	// (see aap.LevelSettings). Absent keys were never reported.
 	Levels       map[string]int `json:"levels"`
 	Capabilities Capabilities   `json:"capabilities"`

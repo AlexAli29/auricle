@@ -208,9 +208,12 @@ func (c *Client) SetHeadTracking(enabled bool) error {
 	return c.send(HeadTrackingStop())
 }
 
-// SetLevelSetting writes a 0–100 device setting (e.g. tone volume).
+// SetLevelSetting writes a numeric device setting (e.g. tone volume).
 func (c *Client) SetLevelSetting(identifier byte, value int) error {
-	return c.send(ControlCommand(identifier, byte(min(max(value, 0), 100))))
+	if !ValidLevel(identifier, value) {
+		return fmt.Errorf("invalid setting value %d for %#x", value, identifier)
+	}
+	return c.send(ControlCommand(identifier, byte(value)))
 }
 
 // Rename permanently renames the accessory.

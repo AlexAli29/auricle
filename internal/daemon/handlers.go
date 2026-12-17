@@ -83,7 +83,7 @@ func (d *Daemon) registerHandlers() {
 	s.Handle("set_conversation_awareness", func(ctx context.Context, params json.RawMessage) (any, *ipc.Error) {
 		var p struct {
 			Address string `json:"address"`
-			Enabled bool   `json:"enabled"`
+			Enabled *bool  `json:"enabled"`
 		}
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, &ipc.Error{Code: ipc.CodeBadRequest, Message: err.Error()}
@@ -164,7 +164,7 @@ func (d *Daemon) registerHandlers() {
 		var p struct {
 			Address string `json:"address"`
 			Key     string `json:"key"`
-			Value   int    `json:"value"`
+			Value   *int   `json:"value"`
 		}
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, &ipc.Error{Code: ipc.CodeBadRequest, Message: err.Error()}
@@ -174,26 +174,18 @@ func (d *Daemon) registerHandlers() {
 			return nil, &ipc.Error{Code: ipc.CodeBadRequest,
 				Message: "unknown level setting " + strconv.Quote(p.Key)}
 		}
-		if p.Value < 0 || p.Value > 100 {
+		if p.Value == nil || !aap.ValidLevel(identifier, *p.Value) {
 			return nil, &ipc.Error{Code: ipc.CodeBadRequest,
-				Message: "value must be 0-100"}
+				Message: "missing or invalid value for " + p.Key}
 		}
-		client, ierr := d.aapClientFor(p.Address)
+		client, ierr := d.reportedSetting(p.Address, p.Key)
 		if ierr != nil {
 			return nil, ierr
 		}
-		if err := client.SetLevelSetting(identifier, p.Value); err != nil {
+		if err := client.SetLevelSetting(identifier, *p.Value); err != nil {
 			return nil, &ipc.Error{Code: ipc.CodeInternal, Message: err.Error()}
 		}
-		d.mu.Lock()
-		if rt := d.devices[strings.ToUpper(p.Address)]; rt != nil {
-			if rt.levels == nil {
-				rt.levels = make(map[string]int)
-			}
-			rt.levels[p.Key] = p.Value
-		}
-		d.mu.Unlock()
-		d.broadcastState()
+		d.scheduleRefreshBurst(strings.ToUpper(p.Address))
 		return nil, nil
 	})
 
@@ -201,7 +193,7 @@ func (d *Daemon) registerHandlers() {
 		var p struct {
 			Address string `json:"address"`
 			Key     string `json:"key"`
-			Enabled bool   `json:"enabled"`
+			Enabled *bool  `json:"enabled"`
 		}
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, &ipc.Error{Code: ipc.CodeBadRequest, Message: err.Error()}
@@ -265,43 +257,41 @@ func (d *Daemon) registerHandlers() {
 	})
 }
 
-// setBoolSetting writes one on/off accessory setting.
-//
-// The accessory echoes some settings when they change (the listening mode)
-// but not others — most only appear in the dump that follows a fresh
-// subscription. Verified on hardware that the writes take effect either
-// way, so the value is recorded locally as soon as it is sent; the next
-// session's dump re-synchronizes if a write was ever refused.
-func (d *Daemon) setBoolSetting(address, key string, enabled bool) (any, *ipc.Error) {
-	identifier, known := aap.BoolSettings[key]
-	if !known {
-		return nil, &ipc.Error{Code: ipc.CodeBadRequest,
-			Message: "unknown setting " + strconv.Quote(key)}
-	}
+// Only enable settings reported on this control channel. A successful write
+// does not imply a hardware acknowledgement. Re-read instead of changing
+// the reported state optimistically.
+func (d *Daemon) reportedSetting(address, key string) (*aap.Client, *ipc.Error) {
 	client, ierr := d.aapClientFor(address)
 	if ierr != nil {
 		return nil, ierr
 	}
-	if err := client.SetBoolSetting(identifier, enabled); err != nil {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	rt := d.devices[strings.ToUpper(address)]
+	if rt != nil && rt.aapClient == client {
+		_, level := rt.levels[key]
+		_, toggle := rt.settings[key]
+		if level || toggle {
+			return client, nil
+		}
+	}
+	return nil, &ipc.Error{Code: ipc.CodeNotSupported, Message: "accessory has not reported " + key}
+}
+
+func (d *Daemon) setBoolSetting(address, key string, enabled *bool) (any, *ipc.Error) {
+	identifier, known := aap.BoolSettings[key]
+	if !known || enabled == nil {
+		return nil, &ipc.Error{Code: ipc.CodeBadRequest,
+			Message: "unknown setting or missing enabled value for " + strconv.Quote(key)}
+	}
+	client, ierr := d.reportedSetting(address, key)
+	if ierr != nil {
+		return nil, ierr
+	}
+	if err := client.SetBoolSetting(identifier, *enabled); err != nil {
 		return nil, &ipc.Error{Code: ipc.CodeInternal, Message: err.Error()}
 	}
-
-	value := "off"
-	if enabled {
-		value = "on"
-	}
-	d.mu.Lock()
-	if rt := d.devices[strings.ToUpper(address)]; rt != nil {
-		if rt.settings == nil {
-			rt.settings = make(map[string]string)
-		}
-		rt.settings[key] = value
-		if identifier == aap.SettingConversationAwareness {
-			rt.convAwareness = value
-		}
-	}
-	d.mu.Unlock()
-	d.broadcastState()
+	d.scheduleRefreshBurst(strings.ToUpper(address))
 	return nil, nil
 }
 

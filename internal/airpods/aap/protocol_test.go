@@ -297,3 +297,49 @@ func TestRoleUsesDifferentIDsFromBattery(t *testing.T) {
 		t.Fatal("truncated role")
 	}
 }
+
+func TestNumericSettings(t *testing.T) {
+	for key, r := range map[string][2]int{
+		"microphone": {0, 2}, "swipe_interval": {1, 3}, "press_speed": {0, 2}, "hold_duration": {0, 2}, "adaptive_strength": {0, 100}, "tone_volume": {0, 100},
+	} {
+		id := aap.LevelSettings[key]
+		for v := -1; v <= 101; v++ {
+			if aap.ValidLevel(id, v) != (v >= r[0] && v <= r[1]) {
+				t.Fatalf("%s accepted wrong range at %d", key, v)
+			}
+		}
+	}
+}
+
+func TestMetadataKeepsUnicodeNameAndBuild(t *testing.T) {
+	p := append(mustHex(t, "040004001d00010400"), []byte("Наушники\x00A3064\x00Apple\x00serial\x0081.123456789012\x00internal\x00rev\x00updater\x00left\x00right\x009B123\x00")...)
+	ev, err := aap.Parse(p)
+	if err != nil || ev.Metadata.Name != "Наушники" || ev.Metadata.FirmwareVersion != "9B123" {
+		t.Fatalf("metadata: %+v %v", ev, err)
+	}
+}
+
+func TestCallActionsAndCycleMask(t *testing.T) {
+	for enabled, frame := range map[bool]string{true: "0400040009002400030000", false: "0400040009002400020000"} {
+		packet := aap.SetBoolSetting(aap.SettingCallManagement, enabled)
+		if !bytes.Equal(packet, mustHex(t, frame)) {
+			t.Errorf("wrong action %x", packet)
+		}
+		ev, err := aap.Parse(packet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		on, valid := ev.Setting.Bool()
+		if !valid || on != enabled {
+			t.Errorf("wrong echo %v", ev)
+		}
+	}
+	for _, value := range []int{0, 1, 2, 4, 8, 16, 17} {
+		if aap.ValidLevel(aap.SettingListeningModes, value) {
+			t.Errorf("accepted invalid mask %d", value)
+		}
+	}
+	if !aap.ValidLevel(aap.SettingListeningModes, 2|4) {
+		t.Error("expected ANC and Transparency")
+	}
+}

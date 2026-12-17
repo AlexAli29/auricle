@@ -98,7 +98,7 @@ type deviceRuntime struct {
 	// convAwareness is "on", "off", or "" until the accessory reports it.
 	convAwareness string
 	// settings holds every reported on/off setting, keyed by wire name;
-	// levels holds reported 0–100 settings.
+	// levels holds reported numeric settings.
 	settings     map[string]string
 	levels       map[string]int
 	audioProfile audio.Profile
@@ -385,6 +385,7 @@ func (d *Daemon) handleDeviceRemoved(dev bluetooth.Device) {
 func (d *Daemon) resetLiveState(rt *deviceRuntime) {
 	rt.aapConnected = false
 	rt.aapClient = nil
+	rt.settings, rt.levels, rt.convAwareness = nil, nil, ""
 	rt.primarySide, rt.chargingSide = "", ""
 	invalidateSensors(rt)
 	rt.ear = ipc.EarState{Primary: "unknown", Secondary: "unknown"}
@@ -434,8 +435,7 @@ func (d *Daemon) runAAPSession(ctx context.Context, key string) {
 		// Guard against clobbering a replacement session that started
 		// while this one was tearing down.
 		if rt := d.devices[key]; rt != nil && rt.aapClient == client {
-			rt.aapConnected = false
-			rt.aapClient = nil
+			d.resetLiveState(rt)
 		}
 		d.mu.Unlock()
 		d.broadcastState()
@@ -543,7 +543,7 @@ func (d *Daemon) handleAAPEvent(key string, ev aap.Event) {
 			rt.noiseMode = mode
 		}
 		if name, known := aap.LevelSettingName(ev.Setting.Identifier); known &&
-			ev.Setting.Value <= 100 {
+			aap.ValidLevel(ev.Setting.Identifier, int(ev.Setting.Value)) {
 			if rt.levels == nil {
 				rt.levels = make(map[string]int)
 			}

@@ -41,7 +41,15 @@ const (
 // Settings identifiers (first payload byte of an opSettings frame). Booleans
 // use 0x01 = enabled, 0x02 = disabled.
 const (
+	SettingListeningModes        = 0x1A
+	SettingCallManagement        = 0x24
+	SettingSleepDetection        = 0x35
+	SettingOptimizedCharging     = 0x3B
 	SettingMicMode               = 0x01
+	SettingPressSpeed            = 0x17
+	SettingHoldDuration          = 0x18
+	SettingSwipeInterval         = 0x23
+	SettingAllowOff              = 0x34
 	SettingEarDetection          = 0x0A
 	SettingNoiseMode             = 0x0D
 	SettingOneBudANC             = 0x1B
@@ -52,12 +60,35 @@ const (
 	SettingAdaptiveStrength      = 0x2E
 )
 
-// LevelSettings maps wire names to identifiers for 0–100 settings.
+// LevelSettings maps wire names to identifiers for numeric settings.
 //
 // Only settings the accessory reports back are listed: a control whose
 // value cannot be read would have to display a guess.
 var LevelSettings = map[string]byte{
-	"tone_volume": SettingChimeVolume,
+	"listening_modes":   SettingListeningModes,
+	"tone_volume":       SettingChimeVolume,
+	"adaptive_strength": SettingAdaptiveStrength,
+	"microphone":        SettingMicMode,
+	"press_speed":       SettingPressSpeed,
+	"hold_duration":     SettingHoldDuration,
+	"swipe_interval":    SettingSwipeInterval,
+}
+
+// ValidLevel rejects reserved enum values on both reads and writes.
+func ValidLevel(id byte, value int) bool {
+	switch id {
+	case SettingListeningModes:
+		// At least two modes are required to cycle between them.
+		return value > 0 && value <= 15 && value&(value-1) != 0
+	case SettingMicMode, SettingPressSpeed, SettingHoldDuration:
+		return value >= 0 && value <= 2
+	case SettingSwipeInterval:
+		return value >= 1 && value <= 3
+	case SettingChimeVolume, SettingAdaptiveStrength:
+		return value >= 0 && value <= 100
+	default:
+		return false
+	}
 }
 
 // LevelSettingName returns the wire name for a level identifier.
@@ -81,6 +112,10 @@ const (
 // accessory actually reports are ever shown, so a model lacking one simply
 // never appears.
 var BoolSettings = map[string]byte{
+	"sleep_detection":        SettingSleepDetection,
+	"optimized_charging":     SettingOptimizedCharging,
+	"mute_on_single_press":   SettingCallManagement,
+	"allow_off":              SettingAllowOff,
 	"ear_detection":          SettingEarDetection,
 	"one_bud_anc":            SettingOneBudANC,
 	"volume_swipe":           SettingVolumeSwipe,
@@ -216,8 +251,8 @@ type EarEvent struct {
 	Secondary EarPlacement
 }
 
-// SettingEvent reports a device-side setting value (sent after subscription
-// and echoed on every change, including our own writes).
+// SettingEvent reports a device-side value from a subscription or echo.
+// Call management is normalized to mute-on-single-press.
 type SettingEvent struct {
 	Identifier byte
 	Value      byte
@@ -310,6 +345,14 @@ func SetNoiseMode(mode NoiseMode) []byte {
 
 // SetBoolSetting builds a boolean control command (0x01 on / 0x02 off).
 func SetBoolSetting(identifier byte, enabled bool) []byte {
+	if identifier == SettingCallManagement {
+		// The second byte selects one (3) or two (2) presses for mute.
+		action := byte(2)
+		if enabled {
+			action = 3
+		}
+		return frame(opSettings, []byte{identifier, 0, action, 0, 0})
+	}
 	v := byte(BoolOff)
 	if enabled {
 		v = BoolOn
@@ -534,7 +577,17 @@ func Parse(pkt []byte) (*Event, error) {
 		if len(payload) < 2 {
 			return nil, fmt.Errorf("aap: settings payload too short")
 		}
-		return &Event{Setting: &SettingEvent{Identifier: payload[0], Value: payload[1]}}, nil
+		value := payload[1]
+		if payload[0] == SettingCallManagement {
+			if len(payload) < 3 || payload[1] != 0 || (payload[2] != 2 && payload[2] != 3) {
+				return nil, fmt.Errorf("aap: unsupported call management encoding")
+			}
+			value = BoolOff
+			if payload[2] == 3 {
+				value = BoolOn
+			}
+		}
+		return &Event{Setting: &SettingEvent{Identifier: payload[0], Value: value}}, nil
 	case opConversation:
 		// Payload: 02 00 01 [level]
 		if len(payload) >= 4 && payload[0] == 0x02 && payload[1] == 0x00 {
@@ -608,6 +661,14 @@ func parseMetadata(p []byte) *Metadata {
 		}
 		*assign[i] = f
 	}
+	// Pro 3 may send a long internal version in field 4 and a short
+	// public firmware identifier (8Axxx, 9Bxxx, ...) in field 10.
+	if len(fields) > 10 && len(fields[10]) >= 4 && len(fields[10]) <= 12 {
+		version := fields[10]
+		if version[0] >= '0' && version[0] <= '9' && version[1] >= 'A' && version[1] <= 'Z' {
+			md.FirmwareVersion = version
+		}
+	}
 	return md
 }
 
@@ -616,7 +677,11 @@ func parseMetadata(p []byte) *Metadata {
 // runes, no controls).
 func textField(chunk []byte) (string, bool) {
 	start := 0
-	for start < len(chunk) && (chunk[start] < 0x20 || chunk[start] >= 0x7F) {
+	for start < len(chunk) {
+		r, n := utf8.DecodeRune(chunk[start:])
+		if !(r == utf8.RuneError && n == 1) && unicode.IsGraphic(r) {
+			break
+		}
 		start++
 	}
 	s := chunk[start:]
