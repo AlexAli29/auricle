@@ -21,7 +21,10 @@
 // posture rather than an assumed axis convention.
 package headtrack
 
-import "math"
+import (
+	"errors"
+	"math"
+)
 
 // The SIGN of the turn-rate field is not stable across sessions: the
 // accessory streams sensor data primary-bud-first, and the two buds are
@@ -62,6 +65,9 @@ const (
 	// rate bias. Small, so a slow drift is tracked without a brief pause
 	// mid-turn corrupting it.
 	biasBlend = 0.02
+
+	// MaxGap bounds integration across missing samples at the measured 25 Hz.
+	MaxGap = 0.16
 )
 
 // Orientation is a head pose in degrees.
@@ -78,6 +84,9 @@ type Orientation struct {
 
 	// Still reports whether the head is currently stationary.
 	Still bool
+
+	// Calibrated is true only after two opposite turns in this session.
+	Calibrated bool
 }
 
 // Fusion converts a stream of samples into orientation. It is not safe for
@@ -95,6 +104,15 @@ type Fusion struct {
 	yaw      float64
 	bias     float64
 	stillFor float64
+	gravity  [3]float64
+
+	// The polarity of the sensor frame is unknown until the wearer
+	// demonstrates a left turn and its inverse. Never persist this sign.
+	polarity    float64
+	calibrating bool
+	leftTurn    float64
+	excursion   float64
+	elapsed     float64
 }
 
 // New returns a fusion filter.
@@ -108,7 +126,7 @@ func New(yawAxis int, yawScale float64) *Fusion {
 	if yawAxis < 0 || yawAxis > 2 {
 		yawAxis = 1
 	}
-	if yawScale <= 0 {
+	if !(yawScale > 0) || math.IsInf(yawScale, 0) {
 		yawScale = DefaultYawScale
 	}
 	return &Fusion{yawAxis: yawAxis, yawScale: yawScale}
@@ -119,6 +137,43 @@ func New(yawAxis int, yawScale float64) *Fusion {
 func (f *Fusion) Recenter() {
 	f.haveRef = false
 	f.yaw = 0
+	f.stillFor = 0
+	f.gravity = [3]float64{}
+}
+
+// Calibrate records a leftward turn followed by a return to centre.
+// Integration here is separate from yaw because the wearer may hold a pose
+// long enough for the drift compensator to pull the displayed yaw to zero.
+func (f *Fusion) Calibrate(action string) error {
+	switch action {
+	case "start":
+		if !f.haveRef {
+			return errors.New("no valid gravity reference")
+		}
+		f.polarity, f.leftTurn, f.excursion, f.elapsed = 0, 0, 0, 0
+		f.calibrating = true
+		f.Recenter()
+	case "left":
+		if !f.calibrating || f.leftTurn != 0 || math.Abs(f.excursion) < 15 || math.Abs(f.excursion) > 135 {
+			return errors.New("face forward, start calibration and turn left 30–90 degrees")
+		}
+		f.leftTurn, f.excursion = f.excursion, 0
+	case "center":
+		if !f.calibrating && f.polarity == 0 {
+			return errors.New("start calibration first")
+		}
+		if f.calibrating {
+			if f.leftTurn == 0 || f.leftTurn*f.excursion >= 0 || math.Abs(f.leftTurn+f.excursion) > math.Abs(f.leftTurn)*0.5 {
+				return errors.New("return to the original position before centering")
+			}
+			f.polarity = math.Copysign(1, f.leftTurn)
+			f.calibrating = false
+		}
+		f.Recenter()
+	default:
+		return errors.New("expected start, left or center")
+	}
+	return nil
 }
 
 // Update folds in one sample, taking the turn rate from the configured
@@ -133,14 +188,33 @@ func (f *Fusion) Update(axes [6]int16, dt float64) Orientation {
 // dt is the interval since the previous sample in seconds; samples arrive
 // at about 25 Hz.
 func (f *Fusion) UpdateRate(axes [6]int16, yawRate int16, dt float64) Orientation {
-	if dt <= 0 || dt > 1 {
-		dt = 0.04 // a missed sample must not produce a huge integration step
+	if !(dt > 0 && dt <= MaxGap) || math.Abs(float64(yawRate)*f.yawScale) > 1080 {
+		// A reconnect, a new primary, or corrupt packet may change the sign.
+		*f = *New(f.yawAxis, f.yawScale)
+		return Orientation{}
 	}
-	g := normalize([3]float64{
+	if f.calibrating {
+		f.elapsed += dt
+		if f.elapsed > 30 {
+			f.calibrating = false
+		}
+	}
+	acc := [3]float64{
 		float64(axes[3]), float64(axes[4]), float64(axes[5]),
-	})
-	if !f.haveRef && g != ([3]float64{}) {
-		f.setReference(g)
+	}
+	// Using acceleration directly during an impact gives an arbitrary tilt.
+	if norm := math.Sqrt(dot(acc, acc)); math.Abs(norm-GravityCounts) < 0.25*GravityCounts {
+		g := normalize(acc)
+		if !f.haveRef {
+			f.setReference(g)
+			f.gravity = g
+		} else {
+			blend := 1 - math.Exp(-dt/0.04)
+			for i := range g {
+				f.gravity[i] += (g[i] - f.gravity[i]) * blend
+			}
+			f.gravity = normalize(f.gravity)
+		}
 	}
 
 	rate := float64(yawRate) - f.bias
@@ -152,28 +226,37 @@ func (f *Fusion) UpdateRate(axes [6]int16, yawRate int16, dt float64) Orientatio
 		f.stillFor += dt
 		// Track the rate axis's zero point while stationary; without this
 		// a small constant offset integrates into steady false rotation.
-		f.bias += (float64(yawRate) - f.bias) * biasBlend
+		f.bias += (float64(yawRate) - f.bias) * (1 - math.Pow(1-biasBlend, dt/0.04))
 	} else {
 		f.stillFor = 0
-		f.yaw += rate * f.yawScale * dt
+		step := rate * f.yawScale * dt
+		if f.calibrating {
+			f.excursion += step
+		}
+		f.yaw += step
 	}
 
 	if still && f.stillFor > stillHold {
 		// Drift has no external reference to correct against, so decay
 		// toward centre rather than let it accumulate.
-		f.yaw *= math.Max(0, 1-recenterPerSecond*dt)
+		f.yaw *= math.Exp(-recenterPerSecond * dt)
 	}
 	f.yaw = wrap180(f.yaw)
 
-	pitch, roll := f.tilt(g)
-	return Orientation{Pitch: pitch, Roll: roll, Yaw: f.yaw, Still: still}
+	pitch, roll := f.tilt(f.gravity)
+	yaw := f.yaw
+	if f.polarity != 0 {
+		yaw *= f.polarity
+	}
+	return Orientation{Pitch: pitch, Roll: roll, Yaw: yaw, Still: still, Calibrated: f.haveRef && f.polarity != 0}
 }
 
 // setReference captures the current gravity direction as "level" and builds
 // two perpendicular axes spanning the plane of tilt around it.
 func (f *Fusion) setReference(g [3]float64) {
 	f.ref = g
-	// Any vector not parallel to ref works as a seed for the basis.
+	// Axis 5 responds to roll. Project it onto the tangent plane,
+	// leaving axes 3 and 4 to capture pitch (see docs/PROTOCOL.md).
 	seed := [3]float64{0, 0, 1}
 	if math.Abs(dot(seed, g)) > 0.9 {
 		seed = [3]float64{1, 0, 0}
@@ -189,8 +272,8 @@ func (f *Fusion) tilt(g [3]float64) (pitch, roll float64) {
 	if !f.haveRef {
 		return 0, 0
 	}
-	return degrees(math.Asin(clamp(dot(g, f.north), -1, 1))),
-		degrees(math.Asin(clamp(dot(g, f.east), -1, 1)))
+	return degrees(math.Asin(clamp(dot(g, f.east), -1, 1))),
+		degrees(math.Asin(clamp(dot(g, f.north), -1, 1)))
 }
 
 func normalize(v [3]float64) [3]float64 {
