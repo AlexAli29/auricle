@@ -73,10 +73,12 @@ pub fn selected<'a>(state: &'a Value, address: &str) -> Option<&'a Value> {
     let mut paired = devices
         .iter()
         .filter(|d| d["paired"] == true && d["address"].as_str().is_some_and(|a| !a.is_empty()));
-    paired
-        .clone()
-        .find(|d| d["address"] == address)
-        .or_else(|| paired.next())
+    paired.find(|d| {
+        address.is_empty()
+            || d["address"]
+                .as_str()
+                .is_some_and(|id| id.eq_ignore_ascii_case(address))
+    })
 }
 
 pub fn waybar(state: &Value) -> Value {
@@ -119,6 +121,9 @@ mod tests {
     }
     #[test]
     fn empty_or_foreign_is_not_selected() {
+        let state = json!({"devices":[{"paired":true,"address":"AA"}]});
+        assert!(selected(&state, "BB").is_none());
+        assert!(selected(&state, "aa").is_some());
         for devices in [
             json!([]),
             Value::Null,

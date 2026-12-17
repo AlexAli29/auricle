@@ -74,10 +74,17 @@ pub fn product(
 
 /// Neutral catalogue view when the daemon has no reliable placement.
 pub fn illustration(width: f32, dark: bool) -> impl IntoElement {
+    pair(width, dark, [0.; 2], [1.; 2])
+}
+
+pub fn pair(width: f32, dark: bool, worn: [f32; 2], out: [f32; 2]) -> impl IntoElement {
     Product {
         width,
         dark,
-        ears: [Ear { out: 1., worn: 0. }; 2],
+        ears: std::array::from_fn(|i| Ear {
+            out: out[i].clamp(0., 1.),
+            worn: worn[i].clamp(0., 1.),
+        }),
         lid: None,
         led: None,
     }
@@ -147,13 +154,20 @@ impl RenderOnce for Product {
         let centre = w * 0.5;
         let Some(lid) = self.lid else {
             for (index, side) in [-1., 1.].into_iter().enumerate() {
-                let x = centre + side * w * 0.27;
+                let e = self.ears[index];
+                let x = centre + side * w * (0.22 + 0.05 * e.out);
+                let y = w * (0.32 - 0.048 * e.out - 0.03 * e.worn);
+                let frame = (5. + 3. * e.out + 3. * e.worn).round() as usize;
+                let scale = w * (0.43 + 0.11 * e.out);
                 stage = stage
                     .child(
                         case.cell(2, x - side * w * 0.035, w * 0.538, w * 0.44, w * 0.104)
                             .opacity(shadow),
                     )
-                    .child(buds.cell(index * 12 + 8, x, w * 0.272, w * 0.54, w * 0.54));
+                    .child(
+                        buds.cell(index * 12 + frame, x, y, scale, scale)
+                            .opacity(0.45 + 0.55 * e.out),
+                    );
             }
             return stage;
         };

@@ -274,16 +274,16 @@ pub fn field(yaw: f32, pitch: f32, roll: f32, p: Palette, channels: usize) -> im
                     (0..=120).map(|i| project(TAU * i as f32 / 120., ring)),
                 );
             }
-            for a in [-30_f32, 30., 0., -110., 110., -150., 150.]
+            let side = if channels == 7 { 90. } else { 110. };
+            for a in [-30_f32, 30., 0., -side, side, -150., 150.]
                 .iter()
                 .take(channels)
             {
                 let pt = project(a.to_radians(), 1.);
-                window.paint_quad(fill(
-                    Bounds::centered_at(pt, size(px(14.), px(14.))),
-                    px(7.),
-                    rgb(p.blue),
-                ));
+                window.paint_quad(
+                    fill(Bounds::centered_at(pt, size(px(14.), px(14.))), rgb(p.blue))
+                        .corner_radii(px(7.)),
+                );
             }
             let a = yaw.to_radians();
             let top = project(a, 0.55) + point(px(0.), px(pitch.clamp(-45., 45.) * 0.45));
@@ -296,11 +296,13 @@ pub fn field(yaw: f32, pitch: f32, roll: f32, p: Palette, channels: usize) -> im
                 6.,
                 [b.center() - v, b.center() + v].into_iter(),
             );
-            window.paint_quad(fill(
-                Bounds::centered_at(b.center(), size(px(24.), px(24.))),
-                px(12.),
-                rgb(p.text),
-            ));
+            window.paint_quad(
+                fill(
+                    Bounds::centered_at(b.center(), size(px(24.), px(24.))),
+                    rgb(p.text),
+                )
+                .corner_radii(px(12.)),
+            );
         },
     )
     .w_full()
