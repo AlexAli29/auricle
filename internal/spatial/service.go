@@ -2,6 +2,7 @@ package spatial
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -24,7 +25,7 @@ import (
 //
 // Generation is a one-off costing a few seconds, so it happens the first time
 // the feature is switched on rather than during install: a package that
-// shelled out to ffmpeg in a postinst would fail on machines where the
+// ran filter generation in a postinst would fail on machines where the
 // feature is never used.
 
 // Missing reports a prerequisite the renderer cannot work without. It carries
@@ -58,9 +59,10 @@ var osRelease = "/etc/os-release"
 // Paths locates the renderer's generated artefacts and the scripts that
 // build them.
 type Paths struct {
-	Bank    string // directory of per-direction impulse responses
-	Conf    string // generated PipeWire filter-chain config
-	Scripts string // directory holding the generator scripts
+	Bank               string // directory of per-direction impulse responses
+	Conf               string // generated PipeWire filter-chain config
+	Scripts            string // directory holding the generator scripts
+	baseBank, baseConf string
 }
 
 // DefaultPaths resolves where things live, honouring the XDG variables.
@@ -161,14 +163,7 @@ func CheckPrerequisites() error {
 			Fix:  "install python3",
 		}
 	}
-	if _, err := exec.LookPath("ffmpeg"); err != nil {
-		return &Missing{
-			What: "ffmpeg is required once, to derive the spatial audio filters",
-			Fix: "install " + packageHint("ffmpeg", "ffmpeg", "ffmpeg") +
-				" (it is not needed afterwards)",
-		}
-	}
-	if findSOFA() == "" {
+	if len(Profiles()) == 0 {
 		return &Missing{
 			What: "no head-related transfer function data found",
 			Fix: "install " + packageHint("libmysofa1", "libmysofa", "libmysofa") +
@@ -260,31 +255,99 @@ func distroIDs() []string {
 	return append(ids, like...)
 }
 
-// Provision generates the impulse response bank and filter graph config if
-// they are missing. It is safe to call when everything already exists, in
-// which case it returns quickly without regenerating.
+// Profiles lists only known SOFA files. An IPC argument never becomes a
+// filesystem path. Allow a personal collection alongside the system datasets.
+func Profiles() map[string]string {
+	out := make(map[string]string)
+	if def := findSOFA(); def != "" {
+		out["default"] = def
+	}
+	dirs := append([]string{}, sofaDirs...)
+	data := os.Getenv("XDG_DATA_HOME")
+	if data == "" {
+		if home, err := os.UserHomeDir(); err == nil {
+			data = filepath.Join(home, ".local", "share")
+		}
+	}
+	if data != "" {
+		dirs = append(dirs, filepath.Join(data, "auricle", "sofa"))
+	}
+	for _, dir := range dirs {
+		entries, _ := os.ReadDir(dir)
+		for _, entry := range entries {
+			name := entry.Name()
+			if name != preferredSofa && strings.EqualFold(filepath.Ext(name), ".sofa") {
+				path := filepath.Join(dir, name)
+				if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+					out[name] = path
+					if out["default"] == "" {
+						out["default"] = path
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+// Provision prepares a validated default bank and stereo graph.
 func Provision(ctx context.Context, p *Paths) error {
+	return provision(ctx, p, "default", "stereo")
+}
+
+func provision(ctx context.Context, p *Paths, profile, layout string) error {
 	if err := CheckPrerequisites(); err != nil {
 		return err
 	}
-
-	// The generator scripts are themselves idempotent -- the bank builder
-	// skips a complete bank -- but checking here avoids spawning python at
-	// all on the common path.
-	if !bankComplete(p.Bank) {
-		if err := runScript(ctx, p.Scripts, "build-hrir-bank.py",
-			"--out", p.Bank); err != nil {
-			return fmt.Errorf("generating impulse response bank: %w", err)
-		}
+	sofa := Profiles()[profile]
+	if sofa == "" {
+		return fmt.Errorf("unknown HRTF profile %q", profile)
 	}
 
-	// The graph config is regenerated whenever it is older than the bank, so
-	// a rebuilt bank cannot leave a config pointing at stale files.
+	// Invalidate caches when the dataset, builder or topology changes.
+	// Include the absolute path since it is embedded in the graph config.
+	hash := sha256.New()
+	if p.baseBank == "" {
+		p.baseBank, p.baseConf = p.Bank, p.Conf
+	}
+	fmt.Fprint(hash, p.baseBank, layout)
+	for _, path := range []string{sofa, filepath.Join(p.Scripts, "build-hrir-bank.py"), filepath.Join(p.Scripts, "build-graph.py")} {
+		info, err := os.Stat(path)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(hash, "%q %d %d", path, info.ModTime().UnixNano(), info.Size())
+	}
+	key := fmt.Sprintf("%x", hash.Sum(nil)[:12])
+	p.Bank = filepath.Join(p.baseBank, key)
+	p.Conf = strings.TrimSuffix(p.baseConf, ".conf") + "-" + key + ".conf"
+	if !bankComplete(p.Bank) || !fileExists(filepath.Join(p.Bank, "verified")) {
+		if err := os.MkdirAll(filepath.Dir(p.Bank), 0o700); err != nil {
+			return err
+		}
+		temp, err := os.MkdirTemp(filepath.Dir(p.Bank), ".building-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(temp)
+		if err := runScript(ctx, p.Scripts, "build-hrir-bank.py", "--sofa", sofa, "--out", temp); err != nil {
+			return fmt.Errorf("generating impulse response bank: %w", err)
+		}
+		if !bankComplete(temp) {
+			return errors.New("generator produced an incomplete bank")
+		}
+		if err := os.WriteFile(filepath.Join(temp, "verified"), []byte(key), 0o600); err != nil {
+			return err
+		}
+		if err := os.Rename(temp, p.Bank); err != nil {
+			// A broken bank may contain user files. Leave it intact.
+			return fmt.Errorf("cannot install filters at %s: %w", p.Bank, err)
+		}
+	}
 	if stale, err := confStale(p.Conf, p.Bank); err != nil {
 		return err
 	} else if stale {
-		if err := runScript(ctx, p.Scripts, "build-graph.py",
-			"--bank", p.Bank, "--out", p.Conf); err != nil {
+		if err := runScript(ctx, p.Scripts, "build-graph.py", "--bank", p.Bank, "--out", p.Conf, "--layout", layout); err != nil {
 			return fmt.Errorf("generating filter graph: %w", err)
 		}
 	}

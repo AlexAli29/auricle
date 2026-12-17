@@ -1,12 +1,52 @@
 package spatial_test
 
 import (
+	"encoding/binary"
 	"errors"
+	"math"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/AlexAli29/auricle/internal/spatial"
 )
+
+// The tests own an isolated graph. Never steer the listener's active sink,
+// write to their XDG directories, or allow auto-routing to physical devices.
+func privateServer(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("XDG_RUNTIME_DIR", dir)
+	t.Setenv("PIPEWIRE_RUNTIME_DIR", dir)
+	t.Setenv("PIPEWIRE_REMOTE", "pipewire-0")
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("XDG_DATA_HOME", dir)
+	scripts, err := filepath.Abs("../../scripts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AURICLE_SCRIPTS", scripts)
+	if err := spatial.CheckPrerequisites(); err != nil {
+		t.Skipf("prerequisites unavailable: %v", err)
+	}
+	cmd := exec.Command("pipewire")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Signal(os.Interrupt); _ = cmd.Wait() })
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(filepath.Join(dir, "pipewire-0")); err == nil {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("private PipeWire server did not start")
+}
 
 // TestLiveRenderer exercises the production path end to end: provision the
 // generated artefacts, start the graph, discover it, steer it, shut it down.
@@ -15,9 +55,7 @@ import (
 // proves what a fake connection cannot -- that the node is found by
 // capability, the bank reads back correctly, and PipeWire accepts our writes.
 func TestLiveRenderer(t *testing.T) {
-	if err := spatial.CheckPrerequisites(); err != nil {
-		t.Skipf("prerequisites unavailable: %v", err)
-	}
+	privateServer(t)
 
 	paths, err := spatial.DefaultPaths()
 	if err != nil {
@@ -34,6 +72,11 @@ func TestLiveRenderer(t *testing.T) {
 		t.Fatalf("Provision: %v", err)
 	}
 
+	testImpulse(t, paths.Bank)
+	conf := paths.Conf
+	if err := spatial.Provision(t.Context(), paths); err != nil || paths.Conf != conf {
+		t.Fatalf("idempotency: %v %s", err, paths.Conf)
+	}
 	runner := spatial.NewRunner(paths.Conf)
 	g, err := runner.Start(t.Context())
 	if err != nil {
@@ -79,8 +122,15 @@ func TestLiveRenderer(t *testing.T) {
 		t.Fatalf("Enable: %v", err)
 	}
 
-	// Sweep a full turn at the sensor's real rate. pw-cli ignores a malformed
-	// command silently, so the assertion is that steering stays healthy.
+	// pw-cli silently accepts malformed commands. Verify both sides of
+	// the gain transfer after a full bank step before the fast sweep.
+	for range 3 {
+		if _, err := st.Update(15); err != nil {
+			t.Fatal(err)
+		}
+	}
+	verifyGain(t, g.Node, "m015:Gain 1", "1.000000")
+	verifyGain(t, g.Node, "m030:Gain 1", "0.000000")
 	for i := range 50 {
 		if _, err := st.Update(float64(i) * 7.2); err != nil {
 			t.Fatalf("Update %d: %v", i, err)
@@ -98,9 +148,7 @@ func TestLiveRenderer(t *testing.T) {
 // TestLiveController drives the feature the way the daemon will: enable,
 // stream poses, disable. It is the closest thing to a shipped-feature test.
 func TestLiveController(t *testing.T) {
-	if err := spatial.CheckPrerequisites(); err != nil {
-		t.Skipf("prerequisites unavailable: %v", err)
-	}
+	privateServer(t)
 
 	c := spatial.NewController(quiet())
 	if err := c.Enable(t.Context()); err != nil {
@@ -151,5 +199,59 @@ func TestLiveController(t *testing.T) {
 	}
 	if !c.Active() {
 		t.Errorf("re-enable did not activate: %+v", c.Status())
+	}
+}
+
+func verifyGain(t *testing.T, node int, name, value string) {
+	t.Helper()
+	pattern := regexp.MustCompile(`"` + regexp.QuoteMeta(name) + `"\s+Float\s+` + regexp.QuoteMeta(value))
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		props, err := exec.Command("pw-cli", "enum-params", strconv.Itoa(node), "Props").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pattern.Match(props) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("control %s never reached %s", name, value)
+}
+
+func testImpulse(t *testing.T, bank string) {
+	t.Helper()
+	for _, az := range []string{"000", "090", "270"} {
+		data, err := os.ReadFile(filepath.Join(bank, az+".wav"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(data) < 44 || string(data[0:4]) != "RIFF" || binary.LittleEndian.Uint32(data[24:]) != 48000 {
+			t.Fatalf("invalid HRIR %s", az)
+		}
+		var peaks [2]int
+		for ear := range 2 {
+			var peak, re, im float64
+			for i := 0; i < (len(data)-44)/4; i++ {
+				sample := float64(int16(binary.LittleEndian.Uint16(data[44+4*i+2*ear:]))) / 32768
+				if math.Abs(sample) > peak {
+					peak = math.Abs(sample)
+					peaks[ear] = i
+				}
+				phi := 2 * math.Pi * float64(i) * 60 / 48000
+				re += sample * math.Cos(phi)
+				im += sample * math.Sin(phi)
+			}
+			if gain := math.Hypot(re, im); gain < 0.35 || gain > 0.65 {
+				t.Errorf("%s ear %d bass gain %.3f", az, ear, gain)
+			}
+			if peaks[ear] >= 480 {
+				t.Errorf("%s peak arrives after 10ms", az)
+			}
+		}
+		if az == "090" && peaks[0] >= peaks[1] || az == "270" && peaks[0] <= peaks[1] {
+			t.Errorf("reversed ears at %s: %v", az, peaks)
+		}
+		t.Logf("HRIR %s peak at %v samples, 48 kHz", az, peaks)
 	}
 }

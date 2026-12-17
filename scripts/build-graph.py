@@ -36,16 +36,20 @@ per-ear sum is a two-level tree rather than one wide node.
 from __future__ import annotations
 
 import argparse
-import math
+import json
 import sys
 from pathlib import Path
 
 MIXER_INPUTS = 8
 
-# Virtual loudspeaker positions for stereo content, degrees from straight
-# ahead, positive to the left. +/-30 is the standard stereo triangle: wide
-# enough to give an image, narrow enough to stay plausible.
-SPEAKERS = {"L": 30.0, "R": -30.0}
+# The channel order must also match spatial.Speakers in the daemon.
+FRONT = [("FL", 30), ("FR", -30)]
+CENTER = [("FC", 0), ("LFE", None)]
+LAYOUTS = {
+    "stereo": FRONT,
+    "5.1": FRONT + CENTER + [("RL", 110), ("RR", -110)],
+    "7.1": FRONT + CENTER + [("RL", 150), ("RR", -150), ("SL", 90), ("SR", -90)],
+}
 
 BASE = """context.properties = {
     log.level = %(loglevel)d
@@ -62,8 +66,7 @@ context.modules = [
 """
 
 
-def fan_tree(root: str, targets: list[str],
-             prefix: str) -> tuple[list[str], list[str]]:
+def fan_tree(root: str, targets: list[str], prefix: str) -> tuple[list[str], list[str]]:
     """Fan one signal out to many input ports through a tree of `copy` nodes.
 
     Linking a single output port to many inputs corrupts the heap in
@@ -84,19 +87,19 @@ def fan_tree(root: str, targets: list[str],
             links.append(f'          {{ output = "{root}:Out" input = "{t}" }}')
         return nodes, links
 
-    groups = [targets[i:i + MIXER_INPUTS]
-              for i in range(0, len(targets), MIXER_INPUTS)]
+    groups = [
+        targets[i : i + MIXER_INPUTS] for i in range(0, len(targets), MIXER_INPUTS)
+    ]
     # Recurse so the branch layer itself never exceeds the bound either.
     branches: list[str] = []
     for i, group in enumerate(groups):
         name = f"{prefix}b{i}"
-        nodes.append(f'          {{ type = builtin name = {name} label = copy }}')
+        nodes.append(f"          {{ type = builtin name = {name} label = copy }}")
         branches.append(name)
         for t in group:
             links.append(f'          {{ output = "{name}:Out" input = "{t}" }}')
 
-    up_nodes, up_links = fan_tree(root, [f"{b}:In" for b in branches],
-                                  prefix + "u")
+    up_nodes, up_links = fan_tree(root, [f"{b}:In" for b in branches], prefix + "u")
     return nodes + up_nodes, links + up_links
 
 
@@ -115,7 +118,7 @@ def tree(names: list[str], ear: str) -> tuple[list[str], list[str], str]:
         for i in range(0, len(current), MIXER_INPUTS):
             chunk = current[i : i + MIXER_INPUTS]
             name = f"sum{ear}{level}_{i // MIXER_INPUTS}"
-            nodes.append(f'          {{ type = builtin name = {name} label = mixer }}')
+            nodes.append(f"          {{ type = builtin name = {name} label = mixer }}")
             for slot, src in enumerate(chunk, start=1):
                 links.append(
                     f'          {{ output = "{src}:Out" input = "{name}:In {slot}" }}'
@@ -127,103 +130,119 @@ def tree(names: list[str], ear: str) -> tuple[list[str], list[str], str]:
     return nodes, links, current[0]
 
 
-def build(bank: Path, azimuths: list[int], loglevel: int) -> str:
-    nodes = [
-        '          { type = builtin name = fanL label = copy }',
-        '          { type = builtin name = fanR label = copy }',
-    ]
-    links: list[str] = []
-    left_srcs: list[str] = []
-    right_srcs: list[str] = []
-
+def build(bank: Path, azimuths: list[int], loglevel: int, layout="stereo") -> str:
+    channels = LAYOUTS[layout]
+    nodes, links = [], []
+    sources = {"L": [], "R": []}
     for az in azimuths:
         mix = f"m{az:03d}"
-        cl, cr = f"c{az:03d}l", f"c{az:03d}r"
         wav = bank / f"{az:03d}.wav"
         if not wav.is_file():
             sys.exit(f"missing {wav} -- run scripts/build-hrir-bank.py")
-
-        nodes.append(f'          {{ type = builtin name = {mix} label = mixer }}')
-        # channel 0/1 pick the two ears out of the stereo response file.
-        for node, ch in ((cl, 0), (cr, 1)):
+        # The mixer defaults to unity on every input. Explicitly silence
+        # unused directions before a client can connect to the node.
+        controls = " ".join(
+            f'"Gain {slot}" = {initial_gain(az, angle, azimuths):.6f}'
+            for slot, (_, angle) in enumerate(channels, 1)
+            if angle is not None
+        )
+        nodes.append(
+            f"          {{ type = builtin name = {mix} label = mixer "
+            f"control = {{ {controls} }} }}"
+        )
+        for ch, ear in enumerate(("L", "R")):
+            node = f"c{az:03d}{ear}"
             nodes.append(
-                f'          {{ type = builtin name = {node} label = convolver '
-                f'config = {{ filename = "{wav}" channel = {ch} }} }}'
+                f"          {{ type = builtin name = {node} label = convolver "
+                f"config = {{ filename = {json.dumps(str(wav), ensure_ascii=False)} "
+                f"blocksize = 128 tailsize = 512 channel = {ch} }} }}"
             )
+            links.append(f'          {{ output = "{mix}:Out" input = "{node}:In" }}')
+            sources[ear].append(node)
 
-        links += [
-            f'          {{ output = "{mix}:Out" input = "{cl}:In" }}',
-            f'          {{ output = "{mix}:Out" input = "{cr}:In" }}',
-        ]
-        left_srcs.append(cl)
-        right_srcs.append(cr)
-
-    # Each input channel reaches every direction's mixer, through a tree so
-    # no single output port carries too many links.
-    for fan, slot, tag in (("fanL", 1, "l"), ("fanR", 2, "r")):
-        fn, fl = fan_tree(fan, [f"m{az:03d}:In {slot}" for az in azimuths], tag)
+    for slot, (channel, angle) in enumerate(channels, 1):
+        fan = f"fan{channel}"
+        nodes.append(f"          {{ type = builtin name = {fan} label = copy }}")
+        targets = (
+            [f"m{az:03d}:In {slot}" for az in azimuths] if angle is not None else []
+        )
+        for ear in ("L", "R"):
+            if channel in ("FC", "LFE") or channel.endswith(ear):
+                targets.append(f"dry{ear}:In {slot}")
+            if channel == "LFE":
+                targets.append(f"bass{ear}:In")
+        fn, fl = fan_tree(fan, targets, channel)
         nodes += fn
         links += fl
 
-    ln, ll, lroot = tree(left_srcs, "L")
-    rn, rl, rroot = tree(right_srcs, "R")
-    nodes += ln + rn
-    links += ll + rl
+    # The bypass downmix and non-directional LFE share the 128-sample
+    # reference delay applied to the compensated binaural impulse responses.
+    for ear in ("L", "R"):
+        sn, sl, root = tree(sources[ear], ear)
+        nodes += sn
+        links += sl
+        dry = " ".join(
+            f'"Gain {i}" = {1 if ch in ("FL", "FR") else 0.7071}'
+            for i, (ch, _) in enumerate(channels, 1)
+        )
+        nodes += [
+            f"          {{ type = builtin name = dry{ear} label = mixer control = {{ {dry} }} }}",
+            f"          {{ type = builtin name = align{ear} label = convolver "
+            'config = { filename = "/dirac" delay = 128 blocksize = 128 } }',
+            f"          {{ type = builtin name = blend{ear} label = mixer "
+            'control = { "Gain 1" = 1.0 "Gain 2" = 0.0 "Gain 3" = 0.7071 } }',
+        ]
+        links += [
+            f'          {{ output = "dry{ear}:Out" input = "align{ear}:In" }}',
+            f'          {{ output = "{root}:Out" input = "blend{ear}:In 1" }}',
+            f'          {{ output = "align{ear}:Out" input = "blend{ear}:In 2" }}',
+        ]
+        if layout != "stereo":
+            nodes.append(
+                f"          {{ type = builtin name = bass{ear} label = convolver "
+                'config = { filename = "/dirac" delay = 128 blocksize = 128 } }'
+            )
+            links.append(
+                f'          {{ output = "bass{ear}:Out" input = "blend{ear}:In 3" }}'
+            )
 
-    # Start with the stage un-rotated so the sink is usable before the
-    # daemon ever writes a gain: silence would look like a broken sink.
-    controls: list[str] = []
-    for az in azimuths:
-        for slot, speaker in enumerate(("L", "R"), start=1):
-            g = initial_gain(az, SPEAKERS[speaker], azimuths)
-            if g:
-                controls.append(f'          "m{az:03d}:Gain {slot}" = {g:.6f}')
-
-    graph = "\n".join([
-        "      filter.graph = {",
-        "        nodes = [",
-        *nodes,
-        "        ]",
-        "        links = [",
-        *links,
-        "        ]",
-        "        inputs  = [ \"fanL:In\" \"fanR:In\" ]",
-        f'        outputs = [ "{lroot}:Out" "{rroot}:Out" ]',
-        "      }",
-    ])
-
-    module = "\n".join([
-        "    { name = libpipewire-module-filter-chain",
-        "      args = {",
-        '        node.name        = "auricle_spatial"',
-        '        node.description = "Auricle Spatial Audio"',
-        '        media.name       = "Auricle Spatial Audio"',
-        "        audio.channels   = 2",
-        "        audio.position   = [ FL FR ]",
-        graph,
-        "        capture.props = {",
-        '          node.name   = "auricle_spatial"',
-        '          media.class = "Audio/Sink"',
-        # Advertise stereo in/out so applications see an ordinary sink.
-        "          audio.channels = 2",
-        "          audio.position = [ FL FR ]",
-        "        }",
-        "        playback.props = {",
-        '          node.name    = "auricle_spatial_out"',
-        # passive so it does not itself keep the graph running when idle
-        "          node.passive = true",
-        "          audio.channels = 2",
-        "          audio.position = [ FL FR ]",
-        "        }",
-        "      }",
-        "    }",
-    ])
-
-    controls_note = "\n".join(controls)
-    return (BASE % {"loglevel": loglevel}) + module + "\n]\n" + (
-        f"\n# initial gains (daemon overwrites these at runtime):\n"
-        f"# {len(controls)} non-zero of {len(azimuths) * 2}\n"
-        if controls_note else ""
+    positions = " ".join(ch for ch, _ in channels)
+    inputs = " ".join(f'"fan{ch}:In"' for ch, _ in channels)
+    return (BASE % {"loglevel": loglevel}) + "\n".join(
+        [
+            "    { name = libpipewire-module-filter-chain",
+            "      args = {",
+            '        node.name        = "auricle_spatial"',
+            '        node.description = "Auricle Spatial Audio"',
+            '        media.name       = "Auricle Spatial Audio"',
+            '        node.latency     = "128/48000"',
+            "        filter.graph = {",
+            "          nodes = [",
+            *nodes,
+            "          ]",
+            "          links = [",
+            *links,
+            "          ]",
+            f"          inputs  = [ {inputs} ]",
+            '          outputs = [ "blendL:Out" "blendR:Out" ]',
+            "        }",
+            "        capture.props = {",
+            '          node.name   = "auricle_spatial"',
+            '          media.class = "Audio/Sink"',
+            f"          audio.channels = {len(channels)}",
+            f"          audio.position = [ {positions} ]",
+            "        }",
+            "        playback.props = {",
+            '          node.name    = "auricle_spatial_out"',
+            "          node.passive = true",
+            "          audio.channels = 2",
+            "          audio.position = [ FL FR ]",
+            "        }",
+            "      }",
+            "    }",
+            "]",
+            "",
+        ]
     )
 
 
@@ -243,12 +262,16 @@ def initial_gain(az: float, speaker_az: float, azimuths: list[int]) -> float:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--layout", choices=LAYOUTS, default="stereo")
     ap.add_argument("--bank", help="HRIR bank directory")
     ap.add_argument("--out", help="where to write the graph config")
-    ap.add_argument("--directions", type=int,
-                    help="use this many evenly spaced directions from the "
-                         "bank instead of all of them, trading smoothness "
-                         "for CPU")
+    ap.add_argument(
+        "--directions",
+        type=int,
+        help="use this many evenly spaced directions from the "
+        "bank instead of all of them, trading smoothness "
+        "for CPU",
+    )
     ap.add_argument("--loglevel", type=int, default=2)
     args = ap.parse_args()
 
@@ -272,14 +295,15 @@ def main() -> int:
         stride = len(have) // n
         azimuths = have[::stride]
 
-    conf = build(bank, azimuths, args.loglevel)
+    conf = build(bank, azimuths, args.loglevel, args.layout)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(conf)
+    tmp = out.with_suffix(".tmp")
+    tmp.write_text(conf)
+    tmp.replace(out)
 
     convolvers = len(azimuths) * 2
     print(f"bank       : {len(have)} directions in {bank}")
-    print(f"graph      : {len(azimuths)} directions every "
-          f"{360 // len(azimuths)}deg")
+    print(f"graph      : {len(azimuths)} directions every {360 // len(azimuths)}deg")
     print(f"convolvers : {convolvers}")
     print(f"written    : {out}")
     print(f"\ntry it     : pipewire -c {out}")

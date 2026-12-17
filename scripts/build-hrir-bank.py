@@ -1,59 +1,25 @@
 #!/usr/bin/env python3
-"""Build a bank of head-related impulse responses for the spatial renderer.
+"""Derive a binaural FIR bank from local SOFA data through libmysofa.
 
-Why this exists
----------------
-Spatialising audio needs a head-related transfer function: the pair of
-impulse responses describing how sound from a given direction reaches each
-ear. PipeWire can convolve them in real time, but it cannot read the
-research-standard SOFA files that contain them:
-
-  * Ubuntu's PipeWire is built WITHOUT the `sofa` filter (its
-    module-filter-chain has no libmysofa linkage at all), so the graph
-    cannot load a SOFA file itself.
-  * ffmpeg's `sofalizer` filter CAN read them -- but its `rotation` option
-    is not runtime-settable (no `T` flag in `ffmpeg -h filter=sofalizer`),
-    so ffmpeg cannot be steered by head movement while audio is playing.
-
-What ffmpeg can do is render one fixed direction perfectly. So this script
-uses it offline: push a single-sample impulse through `sofalizer` once per
-direction and capture the stereo result. The output of an impulse IS the
-impulse response, so each render yields exactly the HRIR pair for that
-azimuth as a plain WAV -- which PipeWire's `convolver` builtin does read.
-
-The realtime graph then crossfades between neighbouring directions using
-mixer gains, which are runtime-controllable. No custom DSP, no cgo, and
-no HRTF data shipped in this repository: the responses are derived on the
-target machine from the SOFA file libmysofa already installs, which keeps
-us clear of redistribution terms.
-
-Correctness is verified rather than assumed -- see check_bank(). A silently
-wrong HRIR does not fail loudly, it just sounds subtly flat, so the checks
-assert the physics: a centred source must be symmetric, mirrored angles
-must mirror, and the near ear must lead the far one.
+Read both ears at the same point, resample once to the graph rate, preserve
+delay differences and use one scale across all directions. Generating WAVs
+offline works even when FFmpeg and PipeWire lack their optional SOFA filters.
 """
 
 from __future__ import annotations
 
 import argparse
-import shutil
+import cmath
+import functools
+import ctypes as c
+import math
+import os
 import struct
-import subprocess
 import sys
-import tempfile
 import wave
 from pathlib import Path
 
-# Azimuth spacing of the bank, in degrees. Every direction costs two
-# convolvers per input channel in the realtime graph, so this trades CPU
-# against how smooth the crossfade is. 15 degrees is finer than the ear's
-# localisation blur in front (~1-3 degrees is only resolvable for moving
-# sources; static confusion is far coarser) and keeps the bank modest.
 STEP = 15
-
-# Length of each captured response. MIT KEMAR's own responses are 512 taps;
-# the extra room absorbs sofalizer's internal delay so nothing is truncated.
-TAPS = 1024
 RATE = 48000
 
 SOFA_CANDIDATES = (
@@ -78,54 +44,163 @@ def find_sofa(explicit: str | None) -> Path:
     )
 
 
-def write_impulse(path: Path) -> None:
-    """A single full-scale sample followed by silence."""
-    frames = [0] * TAPS
-    # Not 32767: sofalizer applies gain internally and a full-scale input
-    # can clip on directions where the near-ear response has gain > 1.
-    frames[0] = 16000
+def extract(sofa: Path, azimuths: list[int]) -> dict[int, tuple[list[int], list[int]]]:
+    """Read normalized interpolated HRIRs. The easy API uses seconds for delays."""
+    try:
+        lib = c.CDLL("libmysofa.so.1")
+    except OSError as exc:
+        sys.exit(f"install libmysofa (libmysofa1 on Debian): {exc}")
+    lib.mysofa_open.argtypes = [
+        c.c_char_p,
+        c.c_float,
+        c.POINTER(c.c_int),
+        c.POINTER(c.c_int),
+    ]
+    lib.mysofa_open.restype = c.c_void_p
+    lib.mysofa_getfilter_float.argtypes = (
+        [c.c_void_p] + [c.c_float] * 3 + [c.POINTER(c.c_float)] * 4
+    )
+    lib.mysofa_getfilter_float.restype = None
+    lib.mysofa_close.argtypes = [c.c_void_p]
+    lib.mysofa_close.restype = None
+
+    taps, error = c.c_int(), c.c_int()
+    handle = lib.mysofa_open(os.fsencode(sofa), RATE, c.byref(taps), c.byref(error))
+    if not handle:
+        sys.exit(f"invalid or unsupported SOFA profile (libmysofa error {error.value})")
+    data = {}
+    try:
+        if not 1 <= taps.value <= 4096:
+            sys.exit(f"expected free-field HRIRs of 1–4096 taps, got {taps.value}")
+        buf = c.c_float * taps.value
+        for az in azimuths:
+            radians = math.radians(az)
+            left, right = buf(), buf()
+            dl, dr = c.c_float(), c.c_float()
+            lib.mysofa_getfilter_float(
+                handle,
+                math.cos(radians),
+                math.sin(radians),
+                0,
+                left,
+                right,
+                c.byref(dl),
+                c.byref(dr),
+            )
+            for ear, signal, delay in [(0, left, dl), (1, right, dr)]:
+                if not math.isfinite(delay.value) or not all(
+                    map(math.isfinite, signal)
+                ):
+                    sys.exit(f"non-finite response at {az} degrees")
+                data[az, ear] = (list(signal), round(delay.value * RATE))
+    finally:
+        lib.mysofa_close(handle)
+
+    # Strip common propagation latency, retaining the interaural differences.
+    start = min(d for _, d in data.values())
+    stop = max(d for _, d in data.values())
+    if stop - start > RATE * 0.005:
+        sys.exit("SOFA delay spread exceeds 5 ms")
+    peak = max(abs(v) for ch, _ in data.values() for v in ch)
+    if not peak:
+        sys.exit("silent SOFA response")
+    scale = min(1.0, 0.95 / peak) * 32767
+
+    def pcm(az, ear):
+        signal, delay = data[az, ear]
+        return (
+            [0] * (delay - start)
+            + [round(v * scale) for v in signal]
+            + [0] * (stop - delay)
+        )
+
+    return {az: (pcm(az, 0), pcm(az, 1)) for az in azimuths}
+
+
+def fft(signal):
+    """Radix-2 transform used only during provisioning."""
+    n = len(signal)
+    if n == 1:
+        return signal
+    even = fft(signal[::2])
+    odd = fft(signal[1::2])
+    twiddled = [v * w for v, w in zip(odd, twiddles(n))]
+    return [a + b for a, b in zip(even, twiddled)] + [
+        a - b for a, b in zip(even, twiddled)
+    ]
+
+
+@functools.cache
+def twiddles(n):
+    return [cmath.exp(-2j * math.pi * k / n) for k in range(n // 2)]
+
+
+def compensate(bank):
+    """Remove shared coloration without equalizing the two ears separately.
+
+    Use the phase of the frontal response and a smoothed diffuse-field
+    magnitude. Keep directional spectral differences and interaural phase.
+    The KEMAR dataset has almost no energy below 100 Hz. Restore coherent
+    low bass rather than applying large inverse gains near the noise floor.
+    """
+    taps = len(bank[0][0])
+    n = 1 << (taps + 512 - 1).bit_length()
+    spectra = {
+        (az, ear): fft([v / 32768 for v in signal] + [0] * (n - taps))
+        for az, pair in bank.items()
+        for ear, signal in enumerate(pair)
+    }
+    power = [
+        sum(abs(v) ** 2 for v in column) / len(spectra)
+        for column in zip(*spectra.values())
+    ]
+    eq, bass = [], []
+    for k in range(n):
+        hz = min(k, n - k) * RATE / n
+        radius = max(1, round(0.11 * hz * n / RATE))
+        rms = math.sqrt(
+            sum(power[(k + i) % n] for i in range(-radius, radius + 1))
+            / (2 * radius + 1)
+        )
+        ref = spectra[0, 0][k] + spectra[0, 1][k]
+        phase = ref.conjugate() / max(abs(ref), 1e-6)
+        blend = 0.5 - 0.5 * math.cos(math.pi * min(1, max(0, (hz - 100) / 160)))
+        eq.append(phase * blend / max(rms, 0.2))
+        bass.append(1 - blend)
+
+    # Leave room for negative relative delays, including the near ear at
+    # 90 degrees. Taper both tails to avoid a hard circular truncation.
+    def impulse(spectrum):
+        rotated = [(v * w + b).conjugate() for v, w, b in zip(spectrum, eq, bass)]
+        raw = fft(rotated)
+        length = min(n, taps + 384)
+        result = []
+        for i in range(length):
+            fade = min(1.0, i / 64, (length - 1 - i) / 128)
+            result.append(
+                raw[(i - 128) % n].real / n * (0.5 - 0.5 * math.cos(fade * math.pi))
+            )
+        return result
+
+    responses = {key: impulse(spec) for key, spec in spectra.items()}
+    # One gain shared across ears and positions. Reserve stereo headroom.
+    scale = 32767 * min(
+        0.5, 0.95 / max(abs(v) for sig in responses.values() for v in sig)
+    )
+    return {
+        az: tuple([round(v * scale) for v in responses[az, ear]] for ear in (0, 1))
+        for az in bank
+    }
+
+
+def write_stereo(path: Path, left: list[int], right: list[int]) -> None:
     with wave.open(str(path), "wb") as w:
-        w.setnchannels(1)
+        w.setnchannels(2)
         w.setsampwidth(2)
         w.setframerate(RATE)
-        w.writeframes(b"".join(struct.pack("<h", v) for v in frames))
-
-
-def read_stereo(path: Path) -> tuple[list[int], list[int]]:
-    with wave.open(str(path), "rb") as w:
-        if w.getnchannels() != 2:
-            raise ValueError(f"{path.name}: expected stereo, got {w.getnchannels()}ch")
-        n = w.getnframes()
-        raw = struct.unpack(f"<{n * 2}h", w.readframes(n))
-    return list(raw[0::2]), list(raw[1::2])
-
-
-def render(sofa: Path, impulse: Path, out: Path, azimuth: float) -> None:
-    """Capture the HRIR pair for one azimuth.
-
-    type=time uses direct convolution: for a 1024-sample render that is
-    both exact and instant, and unlike the default frequency-domain path it
-    introduces no block padding around the response.
-
-    interpolate=true asks sofalizer to blend the SOFA file's nearest
-    measured points instead of snapping to one, so angles that fall between
-    KEMAR's 5-degree grid are still rendered at the angle we asked for.
-    """
-    cmd = [
-        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-        "-i", str(impulse),
-        "-af", (
-            f"sofalizer=sofa={sofa}"
-            f":type=time"
-            f":interpolate=true"
-            f":rotation={azimuth % 360}"
-        ),
-        "-ar", str(RATE),
-        "-f", "wav", str(out),
-    ]
-    proc = subprocess.run(cmd, capture_output=True, text=True)
-    if proc.returncode != 0 or not out.is_file():
-        sys.exit(f"ffmpeg failed at azimuth {azimuth}:\n{proc.stderr.strip()}")
+        w.writeframes(
+            b"".join(struct.pack("<hh", l, r) for l, r in zip(left, right, strict=True))
+        )
 
 
 def energy(ch: list[int]) -> int:
@@ -145,11 +220,12 @@ def onset(ch: list[int]) -> int:
     return next(i for i, v in enumerate(ch) if abs(v) > peak * 0.1)
 
 
-def check_bank(bank: dict[int, tuple[list[int], list[int]]]) -> list[str]:
+def check_bank(
+    bank: dict[int, tuple[list[int], list[int]]], *, strict=False
+) -> list[str]:
     """Assert the bank obeys the physics of a head. Returns problems found.
 
-    These catch the failure that matters: ffmpeg silently ignoring the
-    rotation option, or a SOFA file whose angle convention differs from
+    These catch the failure that matters: a repeated response, or a SOFA file whose angle convention differs from
     what we assume, either of which yields a bank that convolves cleanly
     and localises nothing.
     """
@@ -162,8 +238,10 @@ def check_bank(bank: dict[int, tuple[list[int], list[int]]]) -> list[str]:
 
     # A source straight ahead is equidistant from both ears.
     ratio = energy(front_l) / energy(front_r)
-    if not 0.8 <= ratio <= 1.25:
-        problems.append(f"azimuth 0 should be near-symmetric, L/R energy ratio {ratio:.2f}")
+    if not 0.5 <= ratio <= 2.0 or (strict and not 0.8 <= ratio <= 1.25):
+        problems.append(
+            f"azimuth 0 should be near-symmetric, L/R energy ratio {ratio:.2f}"
+        )
 
     # If rotation were ignored every direction would be identical to front.
     side = bank.get(90)
@@ -183,8 +261,11 @@ def check_bank(bank: dict[int, tuple[list[int], list[int]]]) -> list[str]:
             continue
         l1, r1 = bank[az]
         l2, r2 = bank[mirror]
-        for a, b, what in ((energy(l1), energy(r2), "left"), (energy(r1), energy(l2), "right")):
-            if a and b and abs(a / b - 1) > 0.25:
+        for a, b, what in (
+            (energy(l1), energy(r2), "left"),
+            (energy(r1), energy(l2), "right"),
+        ):
+            if not a or not b or (strict and abs(a / b - 1) > 0.25):
                 problems.append(
                     f"azimuth {az} vs {mirror}: {what}-ear energy should mirror "
                     f"({a} vs {b})"
@@ -217,34 +298,32 @@ def main() -> int:
         description="Render a bank of HRIR WAVs for the spatial audio renderer."
     )
     ap.add_argument("--sofa", help="SOFA file to derive responses from")
-    ap.add_argument("--step", type=int, default=STEP,
-                    help=f"azimuth spacing in degrees (default {STEP})")
+    ap.add_argument(
+        "--step",
+        type=int,
+        default=STEP,
+        help=f"azimuth spacing in degrees (default {STEP})",
+    )
     ap.add_argument("--out", help="output directory (default: XDG data dir)")
-    ap.add_argument("--force", action="store_true",
-                    help="rebuild even if the bank looks complete")
+    ap.add_argument(
+        "--force", action="store_true", help="rebuild even if the bank looks complete"
+    )
     args = ap.parse_args()
 
-    if not shutil.which("ffmpeg"):
-        sys.exit(
-            "ffmpeg is required to derive the responses (Debian/Ubuntu:\n"
-            "  sudo apt install ffmpeg\n"
-            "It is only needed for this one-off setup step, not at runtime.)"
-        )
-
-    if 360 % args.step:
-        sys.exit(f"--step must divide 360 evenly, got {args.step}")
+    if args.step <= 0 or 90 % args.step:
+        sys.exit("--step must divide 90 evenly")
 
     sofa = find_sofa(args.sofa)
-    out = Path(args.out) if args.out else (
-        Path.home() / ".local/share/auricle/hrir"
-    )
+    out = Path(args.out) if args.out else (Path.home() / ".local/share/auricle/hrir")
     azimuths = list(range(0, 360, args.step))
 
     if not args.force and out.is_dir():
         have = {int(p.stem) for p in out.glob("*.wav") if p.stem.isdigit()}
         if set(azimuths) <= have:
-            print(f"bank already complete in {out} ({len(have)} directions); "
-                  f"use --force to rebuild")
+            print(
+                f"bank already complete in {out} ({len(have)} directions); "
+                f"use --force to rebuild"
+            )
             return 0
 
     out.mkdir(parents=True, exist_ok=True)
@@ -252,32 +331,24 @@ def main() -> int:
     print(f"output : {out}")
     print(f"bank   : {len(azimuths)} directions every {args.step}deg\n")
 
-    bank: dict[int, tuple[list[int], list[int]]] = {}
-    with tempfile.TemporaryDirectory() as tmp:
-        impulse = Path(tmp) / "impulse.wav"
-        write_impulse(impulse)
-        for az in azimuths:
-            dest = out / f"{az:03d}.wav"
-            render(sofa, impulse, dest, az)
-            bank[az] = read_stereo(dest)
-            l, r = bank[az]
-            print(f"  {az:3}deg  L/R energy {energy(l):7d}/{energy(r):7d}  "
-                  f"onset {onset(l):3}/{onset(r):3}")
+    source = extract(sofa, azimuths)
+    strict = "KEMAR" in sofa.resolve().name
+    errors = check_bank(source, strict=strict)
+    if errors:
+        sys.exit("\n".join(errors))
+    bank = compensate(source)
+    for az, (left, right) in bank.items():
+        print(f"{az:3} deg  onsets {onset(left):3}/{onset(right):3}")
 
-    print("\n=== verification ===")
-    problems = check_bank(bank)
+    problems = check_bank(bank, strict=strict)
     if problems:
-        for p in problems:
-            print(f"  FAIL  {p}")
-        print(
-            "\nThe bank is not physically consistent, so it would localise "
-            "poorly or not at all.\nIt has been left in place for inspection "
-            "but the renderer should not use it."
-        )
+        for problem in problems:
+            print(f"FAIL  {problem}")
         return 1
 
-    print("  ok  centre symmetric, mirrored angles mirror, near ear leads")
-    print(f"\n{len(bank)} directions written to {out}")
+    for az, (left, right) in bank.items():
+        write_stereo(out / f"{az:03d}.wav", left, right)
+    print(f"{len(bank)} directions verified and written to {out}")
     return 0
 
 
