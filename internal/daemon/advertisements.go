@@ -6,7 +6,6 @@ import (
 
 	"github.com/AlexAli29/auricle/internal/airpods"
 	"github.com/AlexAli29/auricle/internal/ble"
-	"github.com/AlexAli29/auricle/internal/ipc"
 )
 
 const (
@@ -16,9 +15,6 @@ const (
 
 	// adSourceForget bounds the size of the per-device source table.
 	adSourceForget = 5 * time.Minute
-
-	// adCaseFreshness bounds how long a broadcast case level stays usable.
-	adCaseFreshness = 30 * time.Second
 )
 
 // advertisementLoop turns Apple proximity broadcasts into instant reactions.
@@ -86,23 +82,7 @@ func (d *Daemon) applyAdvertisement(ad ble.Advertisement) {
 	moved := rt.adStateKey != "" && rt.adStateKey != key
 	rt.adStateKey = key
 
-	// A broadcast case level is usable only once this broadcaster has
-	// proved it is describing THIS pair: its bud levels must match what
-	// the accessory protocol reports. That check is cheap and reliable
-	// (bud levels are exact to 10% and change constantly), and it rules
-	// out other Apple hardware of the same model.
-	caseChanged := false
-	if ad.Case >= 0 && budsCorroborate(ad, rt.battery) {
-		if rt.adCase != ad.Case {
-			caseChanged = true
-		}
-		rt.adCase, rt.adCaseAt = ad.Case, now
-	}
 	d.mu.Unlock()
-
-	if caseChanged {
-		d.broadcastState()
-	}
 	if moved || fresh {
 		// Something physically changed (a lid, a bud). Exact values follow
 		// once the accessory has synced internally, so ask repeatedly over
@@ -111,110 +91,20 @@ func (d *Daemon) applyAdvertisement(ad ble.Advertisement) {
 	}
 }
 
-// matchAdvertisementLocked resolves a broadcast to a tracked device by
-// product ID. Caller must hold d.mu.
+// matchAdvertisementLocked selects a single connected refresh target. A
+// model ID is not an identity, even if both battery percentages happen to
+// agree. Never surface any of these data, or wake a disconnected accessory.
 func (d *Daemon) matchAdvertisementLocked(ad ble.Advertisement) string {
-	var candidates []string
+	var target string
 	for key, rt := range d.devices {
 		product, ok := airpods.ProductID(rt.bt.Modalias)
-		if !ok || product != ad.Model {
+		if !ok || product != ad.Model || !rt.bt.Paired || !rt.bt.Connected {
 			continue
 		}
-		if rt.bt.Connected {
-			return key
+		if target != "" {
+			return ""
 		}
-		candidates = append(candidates, key)
+		target = key
 	}
-	if len(candidates) == 1 {
-		return candidates[0]
-	}
-	return ""
-}
-
-// budsCorroborate reports whether a broadcast's bud levels match the exact
-// levels the accessory protocol is reporting, which identifies it as this
-// pair. At least one bud must be comparable, and every comparable one must
-// agree.
-func budsCorroborate(ad ble.Advertisement, b ipc.BatteryState) bool {
-	left, right := ad.Buds()
-	checked := 0
-	for _, pair := range []struct {
-		exact ipc.ComponentBattery
-		adv   int
-	}{{b.Left, left}, {b.Right, right}} {
-		if !pair.exact.Present || pair.exact.Level < 0 || pair.adv < 0 {
-			continue
-		}
-		checked++
-		// Broadcasts carry 10% steps; accept truncation or rounding.
-		truncated := (pair.exact.Level / 10) * 10
-		nearest := min(((pair.exact.Level+5)/10)*10, 100)
-		if pair.adv != truncated && pair.adv != nearest {
-			return false
-		}
-	}
-	return checked > 0
-}
-
-// caseFromBroadcast returns a case level learned from broadcasts when the
-// accessory protocol has none, and whether one is available. Broadcasts are
-// only 10% accurate, so an exact level already on file is preferred and a
-// coarse reading that agrees with it is not allowed to overwrite it.
-func caseFromBroadcast(rt *deviceRuntime) (int, bool) {
-	if rt.adCase < 0 || time.Since(rt.adCaseAt) > adCaseFreshness {
-		return 0, false
-	}
-	if prev := rt.battery.Case.Level; prev >= 0 {
-		truncated := (prev / 10) * 10
-		nearest := min(((prev+5)/10)*10, 100)
-		if rt.adCase == truncated || rt.adCase == nearest {
-			return prev, true
-		}
-	}
-	return rt.adCase, true
-}
-
-// attributeSides names the earbud that is out of the case and the one
-// inside it.
-//
-// The accessory protocol reports placement as primary/secondary and never
-// names a side, but it does report each side's battery separately — and a
-// bud sitting in a closed case stops reporting. That silence is the signal.
-// When both are awake (an open case keeps them alive) the charging flag
-// distinguishes them; when neither signal is available the answer is
-// unknown and the caller keeps whatever it already knew.
-// sidesApply reports whether naming a worn and a stowed bud is meaningful
-// at all: it only is when exactly one bud is in the case. With both worn or
-// both stowed there is no such pair, and a stale answer would claim a bud
-// is in the case when it is in an ear.
-func sidesApply(ear ipc.EarState) bool {
-	stowed := 0
-	worn := 0
-	for _, p := range []string{ear.Primary, ear.Secondary} {
-		switch p {
-		case "in_case", "disconnected":
-			stowed++
-		case "in_ear", "out_of_ear":
-			worn++
-		}
-	}
-	return stowed == 1 && worn == 1
-}
-
-func attributeSides(b ipc.BatteryState) (worn, stowed string) {
-	leftAwake := b.Left.Present && b.Left.Level >= 0
-	rightAwake := b.Right.Present && b.Right.Level >= 0
-	switch {
-	case leftAwake && !rightAwake:
-		return "left", "right"
-	case rightAwake && !leftAwake:
-		return "right", "left"
-	}
-	if leftAwake && rightAwake && b.Left.Charging != b.Right.Charging {
-		if b.Left.Charging {
-			return "right", "left"
-		}
-		return "left", "right"
-	}
-	return "", ""
+	return target
 }

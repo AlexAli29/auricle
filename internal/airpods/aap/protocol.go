@@ -27,6 +27,7 @@ var handshakeAck = []byte{0x01, 0x00, 0x04, 0x00}
 const (
 	opBattery       = 0x0004
 	opEarDetection  = 0x0006
+	opBudRole       = 0x0008
 	opSettings      = 0x0009
 	opNotifications = 0x000F
 	opHeadTracking  = 0x0017
@@ -201,6 +202,7 @@ type Event struct {
 	HandshakeAck bool
 	Battery      []BatteryReading
 	Ear          *EarEvent
+	PrimaryBud   *Component
 	Setting      *SettingEvent
 	Conversation *ConversationEvent
 	Metadata     *Metadata
@@ -515,6 +517,19 @@ func Parse(pkt []byte) (*Event, error) {
 			Primary:   EarPlacement(payload[0]),
 			Secondary: EarPlacement(payload[1]),
 		}}, nil
+	case opBudRole:
+		if len(payload) < 3 {
+			return nil, fmt.Errorf("aap: bud role payload too short")
+		}
+		// Role IDs differ from battery component masks.
+		var primary Component
+		switch payload[0] {
+		case 1:
+			primary = ComponentLeft
+		case 2:
+			primary = ComponentRight
+		}
+		return &Event{PrimaryBud: &primary}, nil
 	case opSettings:
 		if len(payload) < 2 {
 			return nil, fmt.Errorf("aap: settings payload too short")

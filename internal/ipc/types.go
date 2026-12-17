@@ -83,9 +83,6 @@ type DeviceState struct {
 	NoiseMode    string       `json:"noise_mode"`
 	// WornSide / StowedSide name the physical earbud that is out of the
 	// case and the one inside it ("left", "right", or "" when unknown).
-	// The accessory protocol reports placement as primary/secondary with
-	// no side, so the daemon derives this from which bud is awake; the
-	// value is computed before any coarse fallback data is merged in.
 	WornSide   string `json:"worn_side"`
 	StowedSide string `json:"stowed_side"`
 	// ConversationAwareness is "on", "off", or "unknown" until the
@@ -119,11 +116,13 @@ type ComponentBattery struct {
 	Present  bool `json:"present"`
 }
 
-// EarState reports bud placement (primary bud first; the protocol does not
-// attribute left/right).
+// EarState preserves both raw placements and physical attribution.
 type EarState struct {
-	Primary   string `json:"primary"`
-	Secondary string `json:"secondary"`
+	Primary     string `json:"primary"`
+	Secondary   string `json:"secondary"`
+	PrimarySide string `json:"primary_side"`
+	Left        string `json:"left"`
+	Right       string `json:"right"`
 }
 
 // Capabilities mirrors airpods.Capabilities on the wire.

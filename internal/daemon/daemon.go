@@ -108,11 +108,8 @@ type deviceRuntime struct {
 	pausedByUs      bool
 	lowBattNotified map[string]bool // component -> already notified this discharge cycle
 
-	// wornSide/stowedSide name the physical earbuds; see attributeSides.
-	// They are sticky: a reading that cannot tell the sides apart leaves
-	// the previous answer in place.
-	wornSide   string
-	stowedSide string
+	primarySide  string
+	chargingSide string
 
 	// adStateKey fingerprints the last proximity broadcast, so a real state
 	// change can trigger an immediate re-read (see advertisements.go).
@@ -120,11 +117,6 @@ type deviceRuntime struct {
 	// adSources remembers when each broadcasting BLE address was last
 	// heard: a previously unheard address means a lid just moved.
 	adSources map[string]time.Time
-
-	// adCase is the case level learned from broadcasts (10% steps), used
-	// only while the accessory protocol has none. -1 when unknown.
-	adCase   int
-	adCaseAt time.Time
 
 	// headSeq counts head-tracking samples pushed to clients.
 	headSeq uint64
@@ -323,7 +315,6 @@ func (d *Daemon) handleDeviceUpdate(ctx context.Context, dev bluetooth.Device) {
 			inEarCount:      -1,
 			lowBattNotified: make(map[string]bool),
 			adSources:       make(map[string]time.Time),
-			adCase:          -1,
 			battery:         unknownBattery(),
 			ear:             ipc.EarState{Primary: "unknown", Secondary: "unknown"},
 		}
@@ -394,6 +385,8 @@ func (d *Daemon) handleDeviceRemoved(dev bluetooth.Device) {
 func (d *Daemon) resetLiveState(rt *deviceRuntime) {
 	rt.aapConnected = false
 	rt.aapClient = nil
+	rt.primarySide, rt.chargingSide = "", ""
+	invalidateSensors(rt)
 	rt.ear = ipc.EarState{Primary: "unknown", Secondary: "unknown"}
 	rt.inEarCount = -1
 	rt.noiseMode = aap.NoiseModeUnknown
@@ -496,7 +489,7 @@ func (d *Daemon) handleAAPEvent(key string, ev aap.Event) {
 				"now_reporting", rt.battery.Case.Present,
 				"level", rt.battery.Case.Level)
 		}
-		d.updateSidesLocked(rt)
+		rt.chargingSide = chargingSide(ev.Battery)
 		s := d.store.Get()
 		if firstReport && s.NotifyConnect {
 			notifyConnect = batteryLine(rt.battery)
@@ -518,6 +511,8 @@ func (d *Daemon) handleAAPEvent(key string, ev aap.Event) {
 		// prevents a request/response feedback loop. The write itself
 		// happens after d.mu is released (it can block on the socket).
 		if newEar != rt.ear {
+			rt.chargingSide = ""
+			invalidateSensors(rt)
 			refreshClient = rt.aapClient
 		}
 		rt.ear = newEar
@@ -529,7 +524,17 @@ func (d *Daemon) handleAAPEvent(key string, ev aap.Event) {
 		}
 		rt.inEarCount = count
 		earTransition = count
-		d.updateSidesLocked(rt)
+	case ev.PrimaryBud != nil:
+		side := map[aap.Component]string{aap.ComponentLeft: "left", aap.ComponentRight: "right"}[*ev.PrimaryBud]
+		if side != rt.primarySide {
+			invalidateSensors(rt)
+			rt.primarySide, rt.chargingSide = side, ""
+			// A previous asymmetric report belongs to the old pair of roles.
+			if rt.ear.Primary != rt.ear.Secondary {
+				rt.ear = ipc.EarState{Primary: "unknown", Secondary: "unknown"}
+				refreshClient = rt.aapClient
+			}
+		}
 	case ev.Setting != nil:
 		d.log.Debug("setting frame", "address", key,
 			"identifier", fmt.Sprintf("%#02x", ev.Setting.Identifier),
@@ -891,20 +896,7 @@ func (d *Daemon) fullState() ipc.FullState {
 		Fix:       st.Fix,
 	}
 	for _, rt := range d.devices {
-		wornSide, stowedSide := rt.wornSide, rt.stowedSide
-		battery := rt.battery
-		// A shut case never reports over the accessory protocol, but it
-		// does broadcast. Fill that gap only — exact protocol values
-		// always win when they exist.
-		if !battery.Case.Present {
-			if level, ok := caseFromBroadcast(rt); ok {
-				battery.Case = ipc.ComponentBattery{
-					Level:    level,
-					Charging: rt.battery.Case.Charging,
-					Present:  true,
-				}
-			}
-		}
+		ear, wornSide, stowedSide := rt.placement()
 		fs.Devices = append(fs.Devices, ipc.DeviceState{
 			Address:               rt.bt.Address,
 			Name:                  displayName(rt.bt),
@@ -914,10 +906,10 @@ func (d *Daemon) fullState() ipc.FullState {
 			Connected:             rt.bt.Connected,
 			Connecting:            rt.connecting,
 			AAPConnected:          rt.aapConnected,
-			Battery:               battery,
+			Battery:               rt.battery,
 			WornSide:              wornSide,
 			StowedSide:            stowedSide,
-			Ear:                   rt.ear,
+			Ear:                   ear,
 			NoiseMode:             rt.noiseMode.String(),
 			ConversationAwareness: cmp.Or(rt.convAwareness, "unknown"),
 			Settings:              maps.Clone(rt.settings),
@@ -964,20 +956,9 @@ func (d *Daemon) broadcastState() {
 	d.mu.Unlock()
 }
 
-// updateSidesLocked refreshes which physical bud is worn and which is in
-// the case. The pair is only meaningful while exactly one bud is stowed;
-// otherwise it is cleared so nothing claims a bud is in the case when both
-// are in ears. Caller must hold d.mu.
-func (d *Daemon) updateSidesLocked(rt *deviceRuntime) {
-	if !sidesApply(rt.ear) {
-		rt.wornSide, rt.stowedSide = "", ""
-		return
-	}
-	// Keep the previous answer when this reading cannot tell the sides
-	// apart, so the artwork does not flip spuriously.
-	if worn, stowed := attributeSides(rt.battery); worn != "" {
-		rt.wornSide, rt.stowedSide = worn, stowed
-	}
+func invalidateSensors(rt *deviceRuntime) {
+	rt.fusion = nil
+	rt.headAt = time.Time{}
 }
 
 // waitForTrayHost polls the session bus until a StatusNotifier host is

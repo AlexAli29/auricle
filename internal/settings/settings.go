@@ -22,8 +22,8 @@ type Settings struct {
 	NotifyLowBattery    bool `json:"notify_low_battery"`
 	LowBatteryThreshold int  `json:"low_battery_threshold"`
 	TrayEnabled         bool `json:"tray_enabled"`
-	// FastUpdates enables LE advertisement scanning: instant reaction to
-	// lid and wear changes, and case battery while the lid is shut. Costs
+	// FastUpdates enables LE advertisement scanning: refresh hints for
+	// nearby lid and wear changes, without trusting advertised battery. Costs
 	// a continuous scan session on the adapter.
 	FastUpdates bool `json:"fast_updates"`
 }

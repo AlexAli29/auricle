@@ -283,3 +283,17 @@ func TestYawRateNeedsAFullFrame(t *testing.T) {
 		t.Error("an empty sample must not report a yaw rate")
 	}
 }
+
+func TestRoleUsesDifferentIDsFromBattery(t *testing.T) {
+	for id, expected := range map[byte]aap.Component{1: aap.ComponentLeft, 2: aap.ComponentRight, 0xff: 0} {
+		packet := mustHex(t, "040004000800000000")
+		packet[6] = id
+		ev, err := aap.Parse(packet)
+		if err != nil || ev.PrimaryBud == nil || *ev.PrimaryBud != expected {
+			t.Errorf("role %d: %+v, %v", id, ev, err)
+		}
+	}
+	if _, err := aap.Parse(mustHex(t, "04000400080001")); err == nil {
+		t.Fatal("truncated role")
+	}
+}
