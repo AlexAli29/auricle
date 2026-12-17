@@ -77,3 +77,12 @@ Relevant implementation commits are `5de497a` (M13), `5bcfcfe` (M14), `407221f` 
 ## Integration audit
 
 Commit `652678c` adds the latency bench and synthetic replay. A temporary Go test overlay exercised `Controller.PlayTest` with each of the four cues against a policy-only WirePlumber session and a private null sink. All four `pw-play` processes completed. This bypassed the production BlueZ identity check, which has separate tests for conflicting identifiers, wrong channels and ambiguous sinks. A real IPC preview requires a paired, connected device whose unique current output matches the running graph. The daemon rejects disappeared or changed outputs, and teardown cancels a pending test. GPUI uses the same addresses and method names as the daemon. The GTK client retains its boolean toggle and starts in Fixed mode.
+
+## M11 · Three-band software EQ
+
+**Integration verified.** The IPC patch `{"eq":[-4,6,-2]}` on `set_spatial_audio` sets integer gains in dB for 100 Hz, 1 kHz and 8 kHz, each in the range −6 to +6. The snapshot reports `spatial.eq`. The virtual sink applies [PipeWire peaking biquads](https://docs.pipewire.org/page_module_filter_chain.html) with Q=1 after the binaural/direct mix, identically to both channels. The EQ affects applications routed through this sink only. No global volume, route, or Bluetooth setting changes. Positive gains consume headroom and can clip hot inputs.
+
+The default `[0,0,0]` removes all six filters from the graph. Entering or leaving bypass recreates the virtual sink, so playback may briefly interrupt or need reselecting. Other edits update the current graph in 1 dB steps. While spatial mode is off, the daemon keeps the requested values in memory until enabled.
+
+- `go test -race ./internal/{spatial,daemon} -run Equalizer` checks patch validation, graph bypass, live node identity, both ears' frequencies and gain readback.
+- `scripts/spatial-bench.sh 4 --eq` measures the output against the original FIRs in a private session. For −4/+6/−2 dB, the measured responses were −3.94/+5.93/−1.92 dB on all four input-to-ear paths. The small differences include the adjacent bands' overlap. Captured 16/16 impulses, ERR=0. A byte comparison against the pre-EQ generator using the same bank confirmed identical bypass configs.

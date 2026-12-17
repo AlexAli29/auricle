@@ -4,8 +4,9 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 seconds=${1:-30}
-if [[ ! $seconds =~ ^[1-9][0-9]*$ ]] || (( seconds < 3 || seconds > 3600 )); then
-    echo 'Usage: scripts/spatial-bench.sh [3..3600 seconds]' >&2
+eq=${2:-}
+if [[ $# -gt 2 || ( -n $eq && $eq != --eq ) || ! $seconds =~ ^[1-9][0-9]*$ ]] || (( seconds < 3 || seconds > 3600 )); then
+    echo 'Usage: scripts/spatial-bench.sh [3..3600 seconds] [--eq]' >&2
     exit 2
 fi
 for tool in timeout pipewire wireplumber dbus-run-session pw-cli pw-record pw-play pw-top pw-link python3; do
@@ -18,16 +19,21 @@ export XDG_CONFIG_HOME="$work/config" XDG_CACHE_HOME="$work/cache"
 export PIPEWIRE_RUNTIME_DIR="$work" PIPEWIRE_REMOTE=pipewire-0 GIO_USE_VFS=local
 unset PIPEWIRE_CONFIG_DIR PIPEWIRE_CONFIG_NAME
 python3 build-hrir-bank.py --out "$work/bank" ${AURICLE_SOFA:+--sofa "$AURICLE_SOFA"}
-python3 build-graph.py --bank "$work/bank" --out "$work/bench.conf" --target private_null
+python3 build-graph.py --bank "$work/bank" --out "$work/bench.conf" --target private_null ${eq:+"$eq"}
 
-dbus-run-session -- bash -seu -- "$seconds" <<'INNER'
+dbus-run-session -- bash -seu -- "$seconds" "$eq" <<'INNER'
 set -o pipefail
 cd "$PIPEWIRE_RUNTIME_DIR"
 seconds=$1
+eq=$2
 pids=()
 cleanup() {
-    for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
-    wait
+    # Disconnect clients before the private server to avoid a broken pipe.
+    for ((i=${#pids[@]}-1; i>=0; i--)); do
+        if kill "${pids[i]}" 2>/dev/null; then
+            wait "${pids[i]}" || true
+        fi
+    done
 }
 trap cleanup EXIT
 wait_for() {
@@ -49,6 +55,22 @@ wait_for port_ready private_null:monitor_FL
 pipewire -c "$PWD/bench.conf" &
 pids+=($!)
 wait_for port_ready auricle_spatial:monitor_FL
+if [[ $eq == --eq ]]; then
+    # Only one graph exists on this private server. Identify it by Props,
+    # since the node exposing the controls differs by PipeWire version.
+    found=0
+    for node in $(pw-cli ls Node | awk '/id [0-9]+,/{print int($2)}'); do
+        if pw-cli enum-params "$node" Props | grep -F 'eqL0:Gain' >/dev/null; then
+            pw-cli set-param "$node" Props '{ params = [
+                "eqL0:Gain" -4.0 "eqL1:Gain" 6.0 "eqL2:Gain" -2.0
+                "eqR0:Gain" -4.0 "eqR1:Gain" 6.0 "eqR2:Gain" -2.0
+            ] }' >/dev/null
+            found=1
+            break
+        fi
+    done
+    [[ $found == 1 ]]
+fi
 timeout --signal=INT "$((seconds+20))" pw-record --target 0 --raw --channels 4 --rate 48000 --format f32 --latency 128 - >rec.f32 &
 record=$!
 pids+=("$record")
@@ -82,13 +104,34 @@ if [[ $status != 124 ]]; then
     echo "Unexpected recorder exit status $status" >&2
     exit 1
 fi
-python3 - "$seconds" <<'PY'
+python3 - "$seconds" "$eq" <<'PY'
 import array
 import math
 import sys
 
 # One four-channel capture clock for input L/R and output L/R. Inspect
 # bounded blocks so a longer run never has to fit in process memory.
+import cmath
+import wave
+import struct
+
+def gain(samples, freq):
+    return abs(sum(v*cmath.exp(-2j*math.pi*freq*i/48000) for i,v in enumerate(samples)))
+
+def check_eq(side, ear, samples, amplitude):
+    # Compare the processed impulse to its own unequalized SOFA reference.
+    angle = "030" if side == 0 else "330"
+    with wave.open(f"bank/{angle}.wav", "rb") as w:
+        impulse = struct.unpack(f"<{w.getnframes()*2}h", w.readframes(w.getnframes()))[ear::2]
+    ratios = []
+    for freq, target in ((100, -4), (1000, 6), (8000, -2)):
+        db = 20*math.log10(gain(samples, freq)/gain(impulse, freq)*32768/amplitude)
+        ratios.append(round(db, 2))
+        if abs(db-target) > 0.35:
+            sys.exit(f"unexpected {freq} Hz gain: {db:.2f} dB")
+    print("EQ gain dB, input/output", side, ear, ratios)
+
+checked = set()
 lags = [[], []]
 with open("rec.f32", "rb") as stream:
     tail = b""
@@ -105,6 +148,9 @@ with open("rec.f32", "rb") as stream:
                     if abs(samples[peak]) < 1e-5:
                         sys.exit("silent output")
                     lags[side != ear].append(peak)
+                    if sys.argv[2] and (side, ear) not in checked:
+                        check_eq(side, ear, samples, v)
+                        checked.add((side, ear))
         tail = buf[-1024*16:]
 
 def describe(name, values):
@@ -115,6 +161,8 @@ def describe(name, values):
     print(f"{name} n={len(values)} p50/p95/p99", *pct)
     return pct
 
+if sys.argv[2] and len(checked) != 4:
+    sys.exit("missing EQ channel measurements")
 near = describe("Near peak, samples", lags[0])
 far = describe("Far peak, samples", lags[1])
 busy = []

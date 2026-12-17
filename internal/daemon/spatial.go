@@ -19,12 +19,13 @@ import (
 // explicit zero is a dry mix, and missing intensity preserves the old mix.
 func parseSpatial(raw json.RawMessage, current spatial.Options) (spatial.Options, error) {
 	var p struct {
-		Enabled   *bool  `json:"enabled"`
-		Mode      string `json:"mode"`
-		Address   string `json:"address"`
-		HRTF      string `json:"hrtf"`
-		Layout    string `json:"layout"`
-		Intensity *int   `json:"intensity"`
+		Enabled   *bool           `json:"enabled"`
+		Mode      string          `json:"mode"`
+		Address   string          `json:"address"`
+		HRTF      string          `json:"hrtf"`
+		Layout    string          `json:"layout"`
+		Intensity *int            `json:"intensity"`
+		EQ        json.RawMessage `json:"eq"`
 	}
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return current, err
@@ -41,7 +42,7 @@ func parseSpatial(raw json.RawMessage, current spatial.Options) (spatial.Options
 		} else if current.Mode == "off" {
 			current.Mode = "fixed"
 		}
-	} else if p.Intensity == nil && p.Layout == "" && p.HRTF == "" {
+	} else if p.Intensity == nil && p.EQ == nil && p.Layout == "" && p.HRTF == "" {
 		return current, errors.New("no spatial setting supplied")
 	}
 	if p.Address != "" {
@@ -55,6 +56,20 @@ func parseSpatial(raw json.RawMessage, current spatial.Options) (spatial.Options
 	}
 	if p.Intensity != nil {
 		current.Intensity = *p.Intensity
+	}
+	if p.EQ != nil {
+		// Reject nulls and extra values. Decoding into [3]int would silently
+		// accept both and pad or truncate the user's settings.
+		var bands []*int
+		if err := json.Unmarshal(p.EQ, &bands); err != nil || len(bands) != 3 {
+			return current, errors.New("eq requires three integer gains")
+		}
+		for i, gain := range bands {
+			if gain == nil {
+				return current, errors.New("eq gains cannot be null")
+			}
+			current.EQ[i] = *gain
+		}
 	}
 	if current.Mode == "tracked" && current.Address == "" {
 		return current, errors.New("tracked mode needs a device address")

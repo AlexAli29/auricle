@@ -325,3 +325,45 @@ func TestLiveModesAndMultichannel(t *testing.T) {
 	verifyGain(t, g.Node, "blendR:Gain 1", "0.000000")
 	verifyGain(t, g.Node, "blendR:Gain 2", "0.400000")
 }
+
+func TestLiveEqualizer(t *testing.T) {
+	privateServer(t)
+	c := spatial.NewController(quiet())
+	t.Cleanup(func() { _ = c.Close() })
+	opts := spatial.Options{Mode: "fixed", Layout: "stereo", Intensity: 100, HRTF: "default"}
+	var activeNode int
+	for _, eq := range [][3]int{{}, {-6, 1, 6}, {2, 0, -1}, {}} {
+		opts.EQ = eq
+		if err := c.Configure(t.Context(), opts); err != nil {
+			t.Fatal(err)
+		}
+		g, err := spatial.FindGraph()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !c.Active() || c.Status().EQ != eq {
+			t.Fatalf("status: %+v", c.Status())
+		}
+		if eq == [3]int{} {
+			props, err := exec.Command("pw-cli", "enum-params", strconv.Itoa(g.Node), "Props").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if regexp.MustCompile(`eq[LR][012]:`).Match(props) {
+				t.Fatal("flat graph includes EQ nodes")
+			}
+			continue
+		}
+		if activeNode != 0 && activeNode != g.Node {
+			t.Fatal("live EQ patch replaced the graph")
+		}
+		activeNode = g.Node
+		for i, gain := range eq {
+			for _, ear := range []string{"L", "R"} {
+				node := "eq" + ear + strconv.Itoa(i)
+				verifyGain(t, g.Node, node+":Gain", strconv.Itoa(gain)+".000000")
+				verifyGain(t, g.Node, node+":Freq", []string{"100.000000", "1000.000000", "8000.000000"}[i])
+			}
+		}
+	}
+}

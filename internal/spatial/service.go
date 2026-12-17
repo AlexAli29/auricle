@@ -292,10 +292,10 @@ func Profiles() map[string]string {
 
 // Provision prepares a validated default bank and stereo graph.
 func Provision(ctx context.Context, p *Paths) error {
-	return provision(ctx, p, "default", "stereo", "")
+	return provision(ctx, p, "default", "stereo", "", false)
 }
 
-func provision(ctx context.Context, p *Paths, profile, layout, output string) error {
+func provision(ctx context.Context, p *Paths, profile, layout, output string, eq bool) error {
 	if err := CheckPrerequisites(); err != nil {
 		return err
 	}
@@ -320,6 +320,11 @@ func provision(ctx context.Context, p *Paths, profile, layout, output string) er
 	}
 	key := fmt.Sprintf("%x", hash.Sum(nil)[:12])
 	p.Bank = filepath.Join(p.baseBank, key)
+	args := []string{"--bank", p.Bank, "--layout", layout, "--target", output}
+	if eq {
+		key += "-eq"
+		args = append(args, "--eq")
+	}
 	p.Conf = strings.TrimSuffix(p.baseConf, ".conf") + "-" + key + ".conf"
 	if !bankComplete(p.Bank) || !fileExists(filepath.Join(p.Bank, "verified")) {
 		if err := os.MkdirAll(filepath.Dir(p.Bank), 0o700); err != nil {
@@ -347,7 +352,7 @@ func provision(ctx context.Context, p *Paths, profile, layout, output string) er
 	if stale, err := confStale(p.Conf, p.Bank); err != nil {
 		return err
 	} else if stale {
-		if err := runScript(ctx, p.Scripts, "build-graph.py", "--bank", p.Bank, "--out", p.Conf, "--layout", layout, "--target", output); err != nil {
+		if err := runScript(ctx, p.Scripts, "build-graph.py", append(args, "--out", p.Conf)...); err != nil {
 			return fmt.Errorf("generating filter graph: %w", err)
 		}
 	}

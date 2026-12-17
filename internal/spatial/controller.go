@@ -120,6 +120,7 @@ type Options struct {
 	Layout    string `json:"layout"`
 	HRTF      string `json:"hrtf"`
 	Intensity int    `json:"intensity"`
+	EQ        [3]int `json:"eq"`
 }
 
 // Speakers returns the matching input slots from build-graph.py. Slot 4 is
@@ -143,6 +144,11 @@ func (o Options) Validate() error {
 	}
 	if o.Intensity < 0 || o.Intensity > 100 {
 		return errors.New("intensity must be 0–100")
+	}
+	for _, gain := range o.EQ {
+		if gain < -6 || gain > 6 {
+			return errors.New("EQ bands must be between -6 and +6 dB")
+		}
 	}
 	if Speakers(o.Layout) == nil {
 		return errors.New("expected stereo, 5.1 or 7.1 layout")
@@ -170,8 +176,13 @@ func (c *Controller) Configure(ctx context.Context, opts Options) error {
 		c.disable(opts)
 		return nil
 	}
-	if current.Layout == opts.Layout && current.HRTF == opts.HRTF && current.Output == opts.Output && c.Active() {
-		if err := steerer.Mix(opts.Intensity, opts.Layout); err != nil {
+	// A flat EQ has no filters at all. Only crossing the bypass boundary
+	// changes the topology. Other EQ edits use live mixer controls.
+	eqEnabled := opts.EQ != [3]int{}
+	sameGraph := current.Layout == opts.Layout && current.HRTF == opts.HRTF &&
+		current.Output == opts.Output && (current.EQ != [3]int{}) == eqEnabled
+	if sameGraph && c.Active() {
+		if err := steerer.applyOutput(opts); err != nil {
 			c.mu.Lock()
 			c.unavail = err
 			c.mu.Unlock()
@@ -191,7 +202,7 @@ func (c *Controller) Configure(ctx context.Context, opts Options) error {
 
 	paths, err := DefaultPaths()
 	if err == nil {
-		err = provision(ctx, paths, opts.HRTF, opts.Layout, opts.Output)
+		err = provision(ctx, paths, opts.HRTF, opts.Layout, opts.Output, eqEnabled)
 	}
 	if err != nil && c.Active() {
 		return err
@@ -242,7 +253,7 @@ func (c *Controller) start(ctx context.Context, paths *Paths, opts Options) erro
 		return err
 	}
 
-	if err := steerer.Mix(opts.Intensity, opts.Layout); err != nil {
+	if err := steerer.applyOutput(opts); err != nil {
 		_ = steerer.Stop()
 		_ = runner.Stop()
 		return err

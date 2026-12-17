@@ -25,3 +25,20 @@ func TestSpatialPatch(t *testing.T) {
 		}
 	}
 }
+
+func TestEqualizerPatch(t *testing.T) {
+	before := spatial.Options{Mode: "fixed", Layout: "7.1", Intensity: 68, HRTF: "default"}
+	after, err := parseSpatial([]byte(`{"eq":[-6,0,6],"address":"AB"}`), before)
+	if err != nil || after.EQ != [3]int{-6, 0, 6} || after.Intensity != 68 || after.Mode != "fixed" {
+		t.Fatalf("EQ patch %+v: %v", after, err)
+	}
+	next, err := parseSpatial([]byte(`{"intensity":0}`), after)
+	if err != nil || next.EQ != after.EQ {
+		t.Fatal("partial patch discarded EQ")
+	}
+	for _, bad := range []string{"null", "[]", "[0,1]", "[1,2,3,4]", "[-7,0,0]", "[0,7,0]", "[null,0,1]", "[0,1.2,2]", "true"} {
+		if _, err := parseSpatial([]byte(`{"eq":`+bad+`}`), before); err == nil {
+			t.Errorf("accepted EQ %s", bad)
+		}
+	}
+}

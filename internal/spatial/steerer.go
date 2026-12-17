@@ -56,6 +56,7 @@ type Steerer struct {
 	sign    int
 	enabled bool
 	mix     int
+	eq      [3]int
 
 	// current is the stage angle actually written, which lags the requested
 	// pose while rate limiting catches up.
@@ -280,5 +281,42 @@ func (s *Steerer) Mix(percent int, layout string) error {
 			return err
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// applyOutput changes both ears in one batch, stepping by at most 1 dB.
+// It is invoked by the serialized control path, outside the audio callback.
+func (s *Steerer) applyOutput(opts Options) error {
+	if err := s.Mix(opts.Intensity, opts.Layout); err != nil {
+		return err
+	}
+	for {
+		s.mu.Lock()
+		if s.failed != nil || s.eq == opts.EQ {
+			err := s.failed
+			s.mu.Unlock()
+			return err
+		}
+		var gains []Gain
+		for i, goal := range opts.EQ {
+			if goal == s.eq[i] {
+				continue
+			}
+			s.eq[i] += max(-1, min(1, goal-s.eq[i]))
+			for _, ear := range []string{"L", "R"} {
+				gains = append(gains, Gain{Control: fmt.Sprintf("eq%s%d:Gain", ear, i), Value: float64(s.eq[i])})
+			}
+		}
+		err := s.conn.Write(gains)
+		if err != nil {
+			s.failed = err
+			s.enabled = false
+		}
+		done := s.eq == opts.EQ
+		s.mu.Unlock()
+		if done || err != nil {
+			return err
+		}
+		time.Sleep(8 * time.Millisecond)
 	}
 }

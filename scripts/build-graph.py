@@ -131,7 +131,7 @@ def tree(names: list[str], ear: str) -> tuple[list[str], list[str], str]:
 
 
 def build(
-    bank: Path, azimuths: list[int], loglevel: int, layout="stereo", target=""
+    bank: Path, azimuths: list[int], loglevel: int, layout="stereo", target="", eq=False
 ) -> str:
     channels = LAYOUTS[layout]
     nodes, links = [], []
@@ -212,6 +212,23 @@ def build(
                 f'          {{ output = "bass{ear}:Out" input = "blend{ear}:In 3" }}'
             )
 
+    # Flat mode keeps the original output path byte-for-byte identical.
+    outputs = []
+    for ear in ("L", "R"):
+        last = f"blend{ear}"
+        if eq:
+            for index, freq in enumerate((100, 1000, 8000)):
+                name = f"eq{ear}{index}"
+                nodes.append(
+                    f"          {{ type = builtin name = {name} label = bq_peaking "
+                    f'control = {{ "Freq" = {freq}.0 "Q" = 1.0 "Gain" = 0.0 }} }}'
+                )
+                links.append(
+                    f'          {{ output = "{last}:Out" input = "{name}:In" }}'
+                )
+                last = name
+        outputs.append(f'"{last}:Out"')
+
     route = []
     if target:
         route = [
@@ -238,7 +255,7 @@ def build(
             *links,
             "          ]",
             f"          inputs  = [ {inputs} ]",
-            '          outputs = [ "blendL:Out" "blendR:Out" ]',
+            "          outputs = [ " + " ".join(outputs) + " ]",
             "        }",
             "        capture.props = {",
             '          node.name   = "auricle_spatial"',
@@ -277,6 +294,7 @@ def initial_gain(az: float, speaker_az: float, azimuths: list[int]) -> float:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--eq", action="store_true", help="include three runtime EQ bands")
     ap.add_argument("--target", default="", help="output node name")
     ap.add_argument("--layout", choices=LAYOUTS, default="stereo")
     ap.add_argument("--bank", help="HRIR bank directory")
@@ -311,7 +329,7 @@ def main() -> int:
         stride = len(have) // n
         azimuths = have[::stride]
 
-    conf = build(bank, azimuths, args.loglevel, args.layout, args.target)
+    conf = build(bank, azimuths, args.loglevel, args.layout, args.target, args.eq)
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(".tmp")
     tmp.write_text(conf)
