@@ -95,6 +95,11 @@ fn ease(from: f32, to: f32, value: f32) -> f32 {
     t * t * (3. - 2. * t)
 }
 
+// Atlas tiles span 36 mm, with 12 mm above the ear origin.
+const EAR_SIZE: f32 = 36.;
+const EAR_OFFSET: f32 = EAR_SIZE / 2. - 12.;
+const SEAT_X: f32 = 16.95;
+
 struct Pose {
     x: f32,
     y: f32,
@@ -111,8 +116,8 @@ impl Ear {
         // Move vertically until the stem clears its seat. With a closed
         // case the ear instead emerges from behind the closed silhouette.
         Pose {
-            x: 18.4 + 32.6 * extend + 0.65 * worn,
-            y: 4.33 + lid * 18.4 * (lift - settle) + 4.8 * extend + 5.8 * worn * settle,
+            x: SEAT_X + (51. - SEAT_X) * extend + 0.65 * worn,
+            y: 4.33 + lid * 19.1 * (lift - settle) + 4.8 * extend + 5.8 * worn * settle,
             angle: 0.59 * extend + 0.41 * worn,
             scale: 1. + 0.07 * worn,
         }
@@ -156,7 +161,7 @@ impl RenderOnce for Product {
             for (index, side) in [-1., 1.].into_iter().enumerate() {
                 let e = self.ears[index];
                 let x = centre + side * w * (0.22 + 0.05 * e.out);
-                let y = w * (0.32 - 0.048 * e.out - 0.03 * e.worn);
+                let y = w * (0.326 - 0.048 * e.out - 0.026 * e.worn);
                 let frame = (5. + 3. * e.out + 3. * e.worn).round() as usize;
                 let scale = w * (0.43 + 0.11 * e.out);
                 stage = stage
@@ -190,13 +195,19 @@ impl RenderOnce for Product {
             let pose = ear.pose(lid);
             let side = if index == 0 { -1. } else { 1. };
             let x = centre + side * pose.x * unit;
-            let size = 36. * unit * pose.scale;
-            let y = seam + (5. * pose.scale - pose.y) * unit;
+            let size = EAR_SIZE * unit * pose.scale;
+            let y = seam + (EAR_OFFSET * pose.scale - pose.y) * unit;
             let frame = index * 12 + (pose.angle * 11.).round() as usize;
             stage = stage
                 .child(
-                    case.cell(2, x, seam + 30. * unit, 34. * unit, 9. * unit)
-                        .opacity(shadow * 0.65 * ease(0.55, 1., ear.out)),
+                    case.cell(
+                        2,
+                        x - side * unit * 4. * pose.angle,
+                        seam + 30. * unit,
+                        unit * (37. + pose.y),
+                        unit * (10. + pose.y * 0.4),
+                    )
+                    .opacity(shadow * (0.78 - 0.022 * pose.y) * ease(0.55, 1., ear.out)),
                 )
                 .child(buds.cell(frame, x, y, size, size));
         }
@@ -231,12 +242,15 @@ mod tests {
     fn extraction_clears_the_lip_before_travelling_sideways() {
         for i in 0..=100 {
             let out = i as f32 / 100.;
-            let pose = Ear { out, worn: 1. }.pose(1.);
-            if (19.5..38.).contains(&pose.x) {
-                assert!(pose.y > 21.5 * pose.scale, "stem crosses case at {out}");
+            for worn in [0., 0.5, 1.] {
+                let pose = Ear { out, worn }.pose(1.);
+                // The longest projected stem occurs partway through the turn.
+                if (18.0..38.).contains(&pose.x) {
+                    assert!(pose.y > 23.3 * pose.scale, "stem crosses case at {out}");
+                }
+                let seam = 0.3 * (108. + 24. * ease(0., 0.61, out)) - 2.6;
+                assert!(pose.y + 9.5 * pose.scale < seam, "cropped at {out}");
             }
-            let seam = 0.3 * (108. + 24. * ease(0., 0.61, out)) - 2.6;
-            assert!(pose.y + 9.5 * pose.scale < seam, "cropped at {out}");
         }
     }
 }

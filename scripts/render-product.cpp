@@ -54,14 +54,19 @@ struct Rotation {
 
 enum class Part { Base, Lid, Ear };
 
+constexpr float dockYaw = -0.20f;
+constexpr float nozzleSlope = 0.46f;
+constexpr float seatX = 16.95f;
+constexpr float seatY = 4.4f;
+
 struct Model {
     Part part;
     float side;
-    Rotation lid, tilt, yaw;
+    Rotation lid, tilt, pitch, yaw;
 
     Model(Part part, float progress, float side = 1)
-        : part(part), side(side), lid(-1.88f * progress), tilt(-0.42f * progress),
-          yaw(-0.58f * progress) {}
+        : part(part), side(side), lid(-1.88f * progress), tilt(-0.56f * smooth(0.f, 1.f, progress)),
+          pitch(0.44f * progress), yaw(dockYaw + 0.71f * progress) {}
 
     V local(V p) const {
         if (part == Part::Lid) {
@@ -71,6 +76,7 @@ struct Model {
         } else if (part == Part::Ear) {
             p.x *= side;
             tilt.apply(p.x, p.y);
+            pitch.apply(p.y, p.z);
             yaw.apply(p.x, p.z);
         }
         return p;
@@ -91,47 +97,70 @@ struct Model {
             d = cut(d, len(notch, p.z - 13.4f) - 4.5f, 0.26f);
         }
 
-        // Independent seat for shell, tip and charging stem.
-        float seat = oval({x - 18.4f, p.y - 4.4f, p.z}, 10.15f, 10.0f, 9.45f);
-        float tip = oval({x - 8.f, p.y - 2, p.z}, 6.6f, 9.6f, 7.65f);
+        // The sockets use the ear's own axes. Extend the widest part of each
+        // section toward the opening so the silicone skirt cannot catch the rim.
+        V dock = seated({seatX - x, p.y - seatY, p.z});
+        auto socket = [&](float offset, float a, float b, float c) {
+            const Rotation r(nozzleSlope);
+            V d = dock;
+            float widest = r.s * (r.c * d.x * (sq(b) - sq(a)) - offset * sq(b)) /
+                           (sq(r.s * b) + sq(r.c * a));
+            d.y = part == Part::Base ? min(d.y, widest) : max(d.y, widest);
+            V q = nozzle(d);
+            q.x -= offset;
+            return oval(q, a, b, c);
+        };
+        float seat = socket(0.f, 10.68f, 8.48f, 9.83f);
+        float tip = socket(10.85f, 5.55f, 6.55f, 7.10f);
         seat = blend(seat, tip, 2.5f);
-        if (part == Part::Base) {
-            float stem = len(x - 22.8f, p.z - 2.6f) - 3.75f;
-            seat = blend(seat, max(stem, -22.f - p.y), 1.3f);
-        }
+        V b = stem(dock);
+        float channel = len(b.x, b.z) - 3.87f;
+        channel = box2(channel + 1.f, abs(b.y + 9.f) - 13.6f + 1.f) - 1.f;
+        seat = blend(seat, channel, 6.f - 4.9f * smooth(-1.8f, 2.5f, b.x));
         d = cut(d, seat, 0.65f);
         if (part == Part::Base)
             d = min(d, max(x - 13.9f, len(p.y, p.z + 9.55f) - 1.12f));
         return d;
     }
 
-    static V stem(V p) { return {p.x + 4.5f, p.y, p.z - 3.4f}; }
+    static V seated(V p) {
+        const Rotation turn(dockYaw);
+        turn.apply(p.x, p.z);
+        return p;
+    }
 
+    static V stem(V p) { return {p.x + 5.43f, p.y, p.z - 2.35f}; }
+
+    // The acoustic axis slopes down from the crown towards the canal.
     static V nozzle(V p) {
-        p.x -= 7.f;
-        p.y += 1.7f;
-        const Rotation slope(0.29f);
+        const Rotation slope(nozzleSlope);
         slope.apply(p.x, p.y);
         return p;
     }
 
+    static float cushion(V q) {
+        float radial = len(q.y, q.z * 0.93f);
+        float bell = oval({q.x - 10.85f, q.y, q.z}, 5.04f, 6.01f, 6.51f);
+        bell = cut(bell, q.x - 8.94f, 0.47f);
+        // Under the skirt the silicone curves back towards the snap ring.
+        bell = cut(bell, box2(q.x - 10.11f, radial - 5.33f), 0.46f);
+        float bore = box2(12.21f - q.x, radial - 2.45f);
+        return cut(bell, bore, 1.54f);
+    }
+
     float ear(V p) const {
         V b = stem(p);
-        float barrel = len(b.x * 1.06f, b.z) - 3.05f - p.y * 0.014f;
-        barrel = box2(barrel + 0.7f, abs(b.y + 11.f) - 10.5f + 0.7f) - 0.7f;
-        float flat = max(abs(b.y + 13.25f) - 2.55f, 0.f);
-        barrel = cut(barrel, len(flat, b.z - 4.7f) - 2.24f, 0.32f);
-        float head = oval(p, 9.4f, 9.4f, 9.15f);
-        head = blend(head, barrel, 4.1f);
+        float barrel = len(b.x * 1.02f, b.z) - 3.49f - p.y * 0.004f;
+        barrel = box2(barrel + 1.48f, abs(b.y + 9.02f) - 13.04f + 1.48f) - 1.48f;
+        float flat = max(abs(b.y + 12.7f) - 2.58f, 0.f);
+        barrel = cut(barrel, len(flat, b.z - 6.32f) - 3.05f, 0.35f);
 
         V q = nozzle(p);
-        float neck = box2(abs(q.x - 1.1f) - 2.65f, len(q.y, q.z) - 4.12f);
-        head = blend(head, neck, 2.f);
-        // Silicone cushion with a rolled lip and a recessed sound bore.
-        float ring = oval({q.x - 3.5f, q.y, q.z}, 6.8f, 6.45f, 6.8f);
-        ring = cut(ring, q.x - 2.f, 0.45f);
-        ring = cut(ring, max(7.f - q.x, len(q.y, q.z) - 3.f), 0.65f);
-        return min(head, ring);
+        float head = oval(q, 10.32f, 8.08f, 9.50f);
+        head = blend(head, barrel, 5.95f - 5.43f * smooth(-1.8f, 2.5f, b.x));
+        float neck = box2(abs(q.x - 9.05f) - 2.35f, len(q.y, q.z) - 4.52f);
+        head = blend(head, neck, 1.15f);
+        return min(head, cushion(q));
     }
 
     // Depth peel only the portions of the opening lid visible in front
@@ -141,9 +170,9 @@ struct Model {
             return hit.z > 4.f;
         if (hit.z <= 0.f)
             return false;
-        V p{18.4f - abs(hit.x), hit.y - 4.4f, hit.z};
+        V p{seatX - abs(hit.x), hit.y - seatY, hit.z};
         for (int step = 0; step < 48 && p.z < 10.f; step++) {
-            float d = ear(p);
+            float d = ear(seated(p));
             if (d < 0.015f)
                 return false;
             p = p + view * (d * 0.94f);
@@ -188,30 +217,40 @@ struct Model {
         float spec = studio(refl);
         float ao = ambient(hit, n);
         float key = dot(n, unit({-0.46f, 0.69f, 0.73f}));
-        float diffuse = (0.68f + 0.32f * key + 0.05f * n.y) * ao;
         float fresnel = sq(1.f - facing);
-        float level = diffuse * (1 - 0.14f * fresnel) + spec * (0.19f + 0.24f * fresnel) * ao;
+        float level;
         if (part == Part::Ear) {
             V b = stem(p);
             V q = nozzle(p);
-            float slot = len(max(0.f, abs(p.x + 3.08f) - 2.14f), p.y - 4.0f - p.x * 0.37f);
-            float sensor = len(p.x - 5.7f, p.y + 0.75f);
-            if ((slot < 1.3f || sensor < 1.04f) && p.z > 3.5f) {
-                bool mesh = slot < 1.12f;
+            float soft = smooth(-0.75f, 0.96f, key);
+            level = (0.51f + 0.44f * soft + 0.048f * n.y) * (0.36f + 0.64f * ao);
+            level += (0.026f + 0.125f * fresnel) * spec * ao;
+            level += 0.068f * smooth(0.47f, 0.505f, refl.y) * smooth(-0.5f, 0.8f, refl.z);
+            // A curved microphone mesh wraps the shoulder of the stem.
+            float sy = p.y - 3.13f;
+            float slot = len(p.x + 6.32f - 0.24f * sy, max(0.f, abs(sy) - 1.65f));
+            float dy = p.y + 4.03f;
+            float sensor = len(p.x - 5.88f - 0.48f * dy, max(0.f, abs(dy) - 1.65f));
+            if (q.x > 8.9f && cushion(q) < 0.014f) {
+                float radial = len(q.y, q.z * 0.93f);
+                level = (0.77f + 0.215f * key + 0.05f * n.y) * ao;
+                if (q.x < 12.37f && radial < 2.6f)
+                    level = 0.18f + 0.07f * sinf(q.z * 19.f) * sinf(q.y * 20.f);
+            } else if ((slot < 1.52f || sensor < 0.90f) && p.z > 0.f) {
                 float fabric = sinf(p.x * 27.f) * sinf(p.y * 27.f);
-                level = (mesh ? 0.078f + 0.058f * fabric : 0.042f) + spec * 0.12f;
-            } else if (q.x > 2.f && p.x > 8.3f) {
-                level = (0.85f + 0.15f * key) * ao;
-                if (q.x > 6.85f && q.x < 9.65f && len(q.y, q.z) < 3.04f)
-                    level = 0.105f * ao;
-            } else if (b.y < -20.23f) {
-                level = 0.17f + 0.76f * spec + 0.19f * sinf(7 * refl.x) + 0.29f * facing;
-                if (b.y > -20.44f || abs(b.x) < 0.3f)
-                    level = 0.14f;
-            } else if (abs(q.x + 3.f) < 0.047f && p.y > -8.5f)
-                level *= 0.88f;
-            else if (abs(b.y + 18.5f) < 0.94f && abs(b.x) < 0.65f && b.z > 2.f) {
-                float x = b.x * side, y = b.y + 18.5f;
+                level = (slot < 1.52f ? 0.12f + 0.078f * fabric : 0.018f) +
+                        0.11f * smooth(0.32f, 0.38f, refl.y) + spec * 0.046f;
+            } else if (b.y < -19.8f) {
+                float band = len(max(0.f, abs(b.x) - 1.23f), b.y + 21.10f);
+                if (band < 0.87f && abs(b.z) > 1.1f) {
+                    level = 0.26f + 0.28f * spec + 0.39f * facing;
+                    if (len(max(0.f, abs(b.x) - 0.66f), b.y + 21.09f) < 0.34f)
+                        level = 0.04f;
+                }
+            } else if (abs(q.x - 4.5f) < 0.033f && p.y > -8.5f) {
+                level *= 0.93f;
+            } else if (abs(b.y + 18.1f) < 0.94f && abs(b.x) < 0.65f && b.z > 2.f) {
+                float x = b.x * side, y = b.y + 18.1f;
                 bool stamp = abs(x + 0.52f) < 0.12f;
                 if (side > 0)
                     stamp |= y < -0.72f;
@@ -222,9 +261,11 @@ struct Model {
                     stamp |= y < 0.f && abs(x + 0.59f * y) < 0.12f;
                 }
                 if (stamp)
-                    level *= 0.51f;
+                    level *= 0.68f;
             }
         } else {
+            float diffuse = (0.68f + 0.32f * key + 0.05f * n.y) * ao;
+            level = diffuse * (1 - 0.14f * fresnel) + spec * (0.19f + 0.24f * fresnel) * ao;
             level *= 0.985f + 0.046f * smooth(-25.f, 10.f, p.y) - 0.045f * smooth(-15.f, 25.f, p.x);
             if (part == Part::Base) {
                 float led = len(p.x, p.y + 9.2f);
@@ -291,6 +332,19 @@ struct Atlas {
                     put(mask, x, y, frontColor, front);
             }
         }
+        // A clipped silhouette also bleeds into adjacent frames at fractional scale.
+        if (model.part == Part::Ear) {
+            int stride = width * cols;
+            int start = frame / cols * height * stride + frame % cols * width;
+            for (int y = 0; y < height; y++) {
+                for (int x = 0; x < width; x++) {
+                    if (x && y && x != width - 1 && y != height - 1)
+                        continue;
+                    if (data.at(start + y * stride + x).a)
+                        throw std::runtime_error("Clipped ear frame " + std::to_string(frame));
+                }
+            }
+        }
     }
 
     void put(int frame, int x, int y, V color, int count) {
@@ -344,7 +398,7 @@ int main(int argc, char **argv) {
     Atlas buds(36, 36, 4, 6, density, aa);
     for (int i = 0; i < 12; i++) {
         for (int j = 0; j < 2; j++)
-            buds.render({Part::Ear, i / 11.f, j == 0 ? 1.f : -1.f}, i + j * 12, 13);
+            buds.render({Part::Ear, i / 11.f, j == 0 ? 1.f : -1.f}, i + j * 12, 12);
     }
     buds.save(out / "buds.webp");
 
@@ -353,4 +407,5 @@ int main(int argc, char **argv) {
         lid.render({Part::Lid, i / 29.f}, i, 27, i < 10 ? i + 30 : -1);
     }
     lid.save(out / "lid.webp");
+    return 0;
 }

@@ -5,8 +5,8 @@ three transparent WebP atlases. Source and renders are MIT-licensed with Auricle
 No third-party meshes, image cutouts or brand artwork are embedded. The general
 dimensions follow [Apple's size specifications](https://www.apple.com/airpods-pro/specs/).
 The shape, optical materials, positions of vents and sockets are approximations.
-It is a Pro 3 illustration, not an engineering model or a representation of every
-AirPods model.
+This illustration approximates Pro 3. Its proportions and details were checked
+against the [product views](https://www.apple.com/airpods-pro/).
 
 ## Renderer
 
@@ -22,8 +22,16 @@ pixels per mm and supersampling to three per axis. The offline renderer traces
 signed distance fields, with a ten-degree orthographic camera, soft-box
 reflections, ambient occlusion and separate depth layers for the lips of the
 charging wells and the rotating lid. The hinge pivots through 108 degrees.
-Each ear has its own world-space lighting, tapered stem, contacts, mesh,
-side marking and hollow silicone tip.
+The shell follows an oblique acoustic axis. An asymmetric blend carries the
+outside curve into the stem while preserving an undercut on the inside.
+The silicone skirt has a rolled edge and a recessed bore. The microphone
+mesh, sensor, charging contacts and letter markings rotate with each ear.
+The case openings and lid masks share the seated ear's axes and offset.
+
+The two seat centres are 16.95 mm from the case centre. Each 36 mm ear
+tile extends 12 mm above its local origin and 24 mm below it. Keep these
+numbers synchronized with SEAT_X and EAR_OFFSET in product.rs. The renderer
+rejects a tile if coverage reaches its border.
 
 The client uses GPUI's cached async image loader and clipped GPU sprites.
 Case tiles are 66 × 36 mm (body, front, shadow). The lid has 30 orientations
@@ -43,7 +51,7 @@ a UI status cue (none, amber or green). A large neutral pair without the case
 is available for uncertain placement. Never derive physical left/right or lid
 state from the artwork.
 
-Checked offline composites of closed, partial, fully open, empty and populated
-case states on light and dark backgrounds. The Rust trajectory test samples
-the stem clearance and upper bound of the open-case extraction. The composited
-window, high-refresh pacing and mixed-DPI transitions need separate UI checks.
+Checked [the assembled scene](media/pods.png), [the exposed pair](media/long.png)
+and the [opening and extraction sequence](media/motion.mp4) in GPUI. The Rust
+trajectory test samples the stem clearance and upper bound at 101 positions
+with three wear values. Physical monitor transitions remain unverified.
