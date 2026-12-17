@@ -73,3 +73,7 @@ On PipeWire 1.6.12, fixed stereo, 128-frame quantum, MIT KEMAR, i7-10750H, the m
 `go test -run '^$' -bench Changed -benchmem ./internal/spatial` observed 63 allocations (2307 B) per moving stereo update before precomputing control names, and one allocation (192 B) after. This is control-thread work, separate from the real-time graph. `go test -race ./internal/headtrack` includes two hours of synthetic sensor time with polarity changes, packet gaps and quiet periods. No claim of a two-hour physical test follows.
 
 Relevant implementation commits are `5de497a` (M13), `5bcfcfe` (M14), `407221f` and `8bc3320` (M15–16), and `f664107` (M17). Next verify sound, routing, session polarity, primary changes and total Bluetooth latency using the intended device.
+
+## Integration audit
+
+Commit `652678c` adds the latency bench and synthetic replay. A temporary Go test overlay exercised `Controller.PlayTest` with each of the four cues against a policy-only WirePlumber session and a private null sink. All four `pw-play` processes completed. This bypassed the production BlueZ identity check, which has separate tests for conflicting identifiers, wrong channels and ambiguous sinks. A real IPC preview requires a paired, connected device whose unique current output matches the running graph. The daemon rejects disappeared or changed outputs, and teardown cancels a pending test. GPUI uses the same addresses and method names as the daemon. The GTK client retains its boolean toggle and starts in Fixed mode.

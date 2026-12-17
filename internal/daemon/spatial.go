@@ -78,6 +78,9 @@ func (d *Daemon) registerSpatial(s *ipc.Server) {
 			}
 		}
 		if opts.Mode != "off" && opts.Address != "" {
+			if ierr := d.connectedAudioDevice(opts.Address); ierr != nil {
+				return nil, ierr
+			}
 			opts.Output, err = audio.BlueZSink(ctx, opts.Address)
 			if err != nil {
 				return nil, &ipc.Error{Code: ipc.CodeDeviceNotConnected, Message: err.Error()}
@@ -116,7 +119,15 @@ func (d *Daemon) registerSpatial(s *ipc.Server) {
 		if p.Kind != "left" && p.Kind != "right" && p.Kind != "demo" && p.Kind != "ab" {
 			return nil, &ipc.Error{Code: ipc.CodeBadRequest, Message: "expected left, right, demo or ab"}
 		}
-		if err := d.spatial.PlayTest(ctx, p.Kind); err != nil {
+		state := d.spatial.Status()
+		if ierr := d.connectedAudioDevice(state.Address); ierr != nil {
+			return nil, ierr
+		}
+		output, err := audio.BlueZSink(ctx, state.Address)
+		if err != nil || output != state.Output {
+			return nil, &ipc.Error{Code: ipc.CodeDeviceNotConnected, Message: "Bluetooth output changed, select a spatial mode again"}
+		}
+		if err := d.spatial.PlayTest(ctx, p.Kind, output); err != nil {
 			return nil, &ipc.Error{Code: ipc.CodeInternal, Message: err.Error()}
 		}
 		return map[string]string{"kind": p.Kind}, nil

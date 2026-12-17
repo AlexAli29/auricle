@@ -26,6 +26,7 @@ func sinkFromDump(data []byte, address string) (string, error) {
 	if err := json.Unmarshal(data, &objects); err != nil {
 		return "", err
 	}
+	var output string
 	prefix := "BLUEZ_OUTPUT." + addrToken(address)
 	for _, obj := range objects {
 		props := obj.Info.Props
@@ -35,12 +36,16 @@ func sinkFromDump(data []byte, address string) (string, error) {
 		name, _ := props["node.name"].(string)
 		addr, _ := props["api.bluez5.address"].(string)
 		upper := strings.ToUpper(name)
-		if !strings.HasPrefix(upper, "BLUEZ_OUTPUT.") {
+		if (addr != "" && !strings.EqualFold(address, addr)) || (upper != prefix && !strings.HasPrefix(upper, prefix+".")) {
 			continue
 		}
-		if strings.EqualFold(address, addr) || (addr == "" && (upper == prefix || strings.HasPrefix(upper, prefix+"."))) {
-			return name, nil
+		if output != "" {
+			return "", fmt.Errorf("multiple PipeWire Bluetooth outputs for %s", address)
 		}
+		output = name
+	}
+	if output != "" {
+		return output, nil
 	}
 	return "", fmt.Errorf("no PipeWire Bluetooth output for %s", address)
 }

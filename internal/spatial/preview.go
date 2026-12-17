@@ -115,7 +115,9 @@ func compare(ctx context.Context, bank string, dry []frame) ([]frame, error) {
 	return append(append(dry, make([]frame, sampleRate/4)...), wet...), nil
 }
 
-func (c *Controller) PlayTest(ctx context.Context, kind string) error {
+// PlayTest ties the validated output to the graph snapshot. A concurrent
+// selection must not redirect a test to another device.
+func (c *Controller) PlayTest(ctx context.Context, kind, expectedOutput string) error {
 	if !c.preview.TryLock() {
 		return errors.New("another audio test is playing")
 	}
@@ -124,7 +126,7 @@ func (c *Controller) PlayTest(ctx context.Context, kind string) error {
 	defer cancel()
 	c.mu.Lock()
 	output, bank := c.opts.Output, c.bank
-	if output == "" || !c.activeLocked() {
+	if output == "" || output != expectedOutput || !c.activeLocked() {
 		c.mu.Unlock()
 		return errors.New("enable spatial audio on a connected Bluetooth sink first")
 	}
