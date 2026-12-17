@@ -1,0 +1,228 @@
+//! The offline renderer uses millimetres with +Y up. Keep the seam and the two
+//! ear centres registered across all layers, including fractional UI scales.
+use gpui::{
+    App, Div, ImgResourceLoader, IntoElement, ParentElement, RenderImage, RenderOnce, Resource,
+    Styled, Window, div, img, px, rgb,
+};
+use std::sync::Arc;
+
+struct Atlas {
+    image: Arc<RenderImage>,
+    columns: usize,
+    rows: usize,
+}
+
+impl Atlas {
+    fn cell(&self, frame: usize, x: f32, y: f32, w: f32, h: f32) -> Div {
+        debug_assert!(frame < self.columns * self.rows);
+        div()
+            .absolute()
+            .left(px(x - w * 0.5))
+            .top(px(y - h * 0.5))
+            .w(px(w))
+            .h(px(h))
+            .overflow_hidden()
+            .child(
+                img(self.image.clone())
+                    .absolute()
+                    .left(px(-((frame % self.columns) as f32) * w))
+                    .top(px(-((frame / self.columns) as f32) * h))
+                    .w(px(self.columns as f32 * w))
+                    .h(px(self.rows as f32 * h)),
+            )
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Ear {
+    out: f32,
+    worn: f32,
+}
+
+#[derive(IntoElement)]
+struct Product {
+    width: f32,
+    dark: bool,
+    ears: [Ear; 2],
+    lid: Option<f32>,
+    led: Option<bool>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn product(
+    width: f32,
+    lid: f32,
+    left: f32,
+    right: f32,
+    left_worn: f32,
+    right_worn: f32,
+    dark: bool,
+    led: Option<bool>,
+) -> impl IntoElement {
+    let ear = |out: f32, worn: f32| Ear {
+        out: out.clamp(0., 1.),
+        worn: worn.clamp(0., 1.),
+    };
+    Product {
+        width,
+        dark,
+        ears: [ear(left, left_worn), ear(right, right_worn)],
+        lid: Some(lid.clamp(0., 1.)),
+        led,
+    }
+}
+
+/// Neutral catalogue view when the daemon has no reliable placement.
+pub fn illustration(width: f32, dark: bool) -> impl IntoElement {
+    Product {
+        width,
+        dark,
+        ears: [Ear { out: 1., worn: 0. }; 2],
+        lid: None,
+        led: None,
+    }
+}
+
+fn ease(from: f32, to: f32, value: f32) -> f32 {
+    let t = ((value - from) / (to - from)).clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
+struct Pose {
+    x: f32,
+    y: f32,
+    angle: f32,
+    scale: f32,
+}
+
+impl Ear {
+    fn pose(self, lid: f32) -> Pose {
+        let extend = ease(0.34, 0.96, self.out);
+        let lift = ease(0., 0.38, self.out);
+        let settle = ease(0.64, 1., self.out);
+        let worn = self.worn * extend;
+        // Move vertically until the stem clears its seat. With a closed
+        // case the ear instead emerges from behind the closed silhouette.
+        Pose {
+            x: 18.4 + 32.6 * extend + 0.65 * worn,
+            y: 4.33 + lid * 18.4 * (lift - settle) + 4.8 * extend + 5.8 * worn * settle,
+            angle: 0.59 * extend + 0.41 * worn,
+            scale: 1. + 0.07 * worn,
+        }
+    }
+}
+
+impl RenderOnce for Product {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let w = self.width;
+        let mut stage = div()
+            .relative()
+            .flex_none()
+            .w(px(w))
+            .h(px(w * 0.6))
+            .overflow_hidden();
+
+        // Start all three async loads together. Never flash a bare lid or
+        // empty case while the matching ear atlas is still decoding.
+        let mut load = |name: &'static str, columns, rows| {
+            let key = Resource::Embedded(name.into());
+            window
+                .use_asset::<ImgResourceLoader>(&key, cx)?
+                .ok()
+                .map(|image| Atlas {
+                    image,
+                    columns,
+                    rows,
+                })
+        };
+        let (Some(case), Some(cover), Some(buds)) = (
+            load("product/case.webp", 1, 3),
+            load("product/lid.webp", 4, 10),
+            load("product/buds.webp", 4, 6),
+        ) else {
+            return stage;
+        };
+
+        let shadow = if self.dark { 0.72 } else { 0.33 };
+        let centre = w * 0.5;
+        let Some(lid) = self.lid else {
+            for (index, side) in [-1., 1.].into_iter().enumerate() {
+                let x = centre + side * w * 0.27;
+                stage = stage
+                    .child(
+                        case.cell(2, x - side * w * 0.035, w * 0.538, w * 0.44, w * 0.104)
+                            .opacity(shadow),
+                    )
+                    .child(buds.cell(index * 12 + 8, x, w * 0.272, w * 0.54, w * 0.54));
+            }
+            return stage;
+        };
+
+        let spread = self.ears[0].out.max(self.ears[1].out);
+        let unit = w / (108. + 24. * ease(0., 0.61, spread));
+        let seam = w * 0.3 - (6. - 3.4 * lid) * unit;
+        let angle = (lid * 29.).round() as usize;
+        let cover_layer = |i| cover.cell(i, centre, seam - 12. * unit, 66. * unit, 30. * unit);
+        let case_layer = |i| case.cell(i, centre, seam + 15. * unit, 66. * unit, 36. * unit);
+        stage = stage
+            .child(
+                case.cell(2, centre, seam + 30.2 * unit, 90. * unit, 20. * unit)
+                    .opacity(shadow),
+            )
+            .child(cover_layer(angle))
+            .child(case_layer(0));
+
+        for (index, ear) in self.ears.into_iter().enumerate() {
+            let pose = ear.pose(lid);
+            let side = if index == 0 { -1. } else { 1. };
+            let x = centre + side * pose.x * unit;
+            let size = 36. * unit * pose.scale;
+            let y = seam + (5. * pose.scale - pose.y) * unit;
+            let frame = index * 12 + (pose.angle * 11.).round() as usize;
+            stage = stage
+                .child(
+                    case.cell(2, x, seam + 30. * unit, 34. * unit, 9. * unit)
+                        .opacity(shadow * 0.65 * ease(0.55, 1., ear.out)),
+                )
+                .child(buds.cell(frame, x, y, size, size));
+        }
+        stage = stage.child(case_layer(1));
+        if angle < 10 {
+            stage = stage.child(cover_layer(angle + 30));
+        }
+        if let Some(charged) = self.led {
+            let tint = rgb(if charged { 0x28d573 } else { 0xff991c });
+            for (radius, opacity) in [(2.2, 0.09), (1.35, 0.22), (0.76, 1.)] {
+                stage = stage.child(
+                    div()
+                        .absolute()
+                        .left(px(centre - radius * unit))
+                        .top(px(seam + (10.96 - radius) * unit))
+                        .size(px(2. * radius * unit))
+                        .rounded_full()
+                        .bg(tint)
+                        .opacity(opacity),
+                );
+            }
+        }
+        stage
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extraction_clears_the_lip_before_travelling_sideways() {
+        for i in 0..=100 {
+            let out = i as f32 / 100.;
+            let pose = Ear { out, worn: 1. }.pose(1.);
+            if (19.5..38.).contains(&pose.x) {
+                assert!(pose.y > 21.5 * pose.scale, "stem crosses case at {out}");
+            }
+            let seam = 0.3 * (108. + 24. * ease(0., 0.61, out)) - 2.6;
+            assert!(pose.y + 9.5 * pose.scale < seam, "cropped at {out}");
+        }
+    }
+}
