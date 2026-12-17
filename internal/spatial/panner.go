@@ -7,8 +7,7 @@
 // which two bank directions bracket its head-relative angle and how much
 // signal each should receive.
 //
-// Only gains cross into the audio graph, and only 2N of them exist, so an
-// update is a few dozen numbers regardless of how the head moves.
+// Only changed gains cross into the audio graph during playback.
 package spatial
 
 import (
@@ -46,10 +45,15 @@ type Gain struct {
 
 // Panner converts head yaw into graph gains.
 type Panner struct {
-	azimuths []int
-	speakers []Speaker
-	step     float64
-	last     map[string]float64
+	step        float64
+	controls    []control
+	initialized bool
+}
+
+type control struct {
+	name  string
+	delta float64
+	last  float64
 }
 
 // NewPanner returns a panner for a bank of directions.
@@ -79,26 +83,22 @@ func NewPanner(azimuths []int, speakers []Speaker) (*Panner, error) {
 		}
 	}
 
-	return &Panner{
-		azimuths: sorted,
-		speakers: speakers,
-		step:     step,
-		last:     make(map[string]float64),
-	}, nil
+	p := &Panner{step: step, controls: make([]control, 0, len(sorted)*len(speakers))}
+	for _, az := range sorted {
+		for _, sp := range speakers {
+			p.controls = append(p.controls, control{name: fmt.Sprintf("m%03d:Gain %d", az, sp.Slot), delta: float64(az) - sp.Azimuth})
+		}
+	}
+	return p, nil
 }
 
 // Gains returns every control value for a head turned yaw degrees to the
 // left. Controls that should be silent are included with value 0 so the
 // caller never has to remember what was set last.
 func (p *Panner) Gains(yaw float64) []Gain {
-	out := make([]Gain, 0, len(p.azimuths)*len(p.speakers))
-	for _, az := range p.azimuths {
-		for _, sp := range p.speakers {
-			out = append(out, Gain{
-				Control: fmt.Sprintf("m%03d:Gain %d", az, sp.Slot),
-				Value:   p.weight(float64(az), sp.Azimuth-yaw),
-			})
-		}
+	out := make([]Gain, len(p.controls))
+	for i, c := range p.controls {
+		out[i] = Gain{Control: c.name, Value: p.weight(c.delta, -yaw)}
 	}
 	return out
 }
@@ -111,13 +111,23 @@ func (p *Panner) Gains(yaw float64) []Gain {
 // handful of values instead of rewriting the whole bank.
 func (p *Panner) Changed(yaw, eps float64) []Gain {
 	var out []Gain
-	for _, g := range p.Gains(yaw) {
-		if prev, ok := p.last[g.Control]; ok && math.Abs(prev-g.Value) <= eps {
+	for i := range p.controls {
+		c := &p.controls[i]
+		v := p.weight(c.delta, -yaw)
+		if p.initialized && math.Abs(c.last-v) <= eps {
 			continue
 		}
-		p.last[g.Control] = g.Value
-		out = append(out, g)
+		if out == nil {
+			capacity := len(p.controls)
+			if p.initialized {
+				capacity = min(8, capacity)
+			}
+			out = make([]Gain, 0, capacity)
+		}
+		c.last = v
+		out = append(out, Gain{Control: c.name, Value: v})
 	}
+	p.initialized = true
 	return out
 }
 
@@ -125,7 +135,7 @@ func (p *Panner) Changed(yaw, eps float64) []Gain {
 // everything. Use after reloading the graph, whose controls are back at
 // their configured defaults.
 func (p *Panner) Reset() {
-	p.last = make(map[string]float64)
+	p.initialized = false
 }
 
 // weight is how much a speaker at `target` contributes to bank direction

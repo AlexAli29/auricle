@@ -57,3 +57,19 @@ When a device address is supplied, `pw-dump` resolves its BlueZ sink and the gen
 - `ab` plays the same stereo phrase dry, then at the fixed ±30° directions of the selected HRTF bank. The second example is rendered offline and RMS matched. This does not change gain for other applications or imply equal perceived loudness on all devices.
 
 `go test -race ./internal/{headtrack,spatial,audio,daemon,ipc}`, `go vet` on those packages, Python byte compilation and Ruff passed. A local Unix socket exercise verified that buffered stale readings and readings from a second address are discarded and that calls resume after a collection timeout. No playback was directed to a physical output. Verify signs, comfortable loudness, speech intelligibility, phase and click-free switching on the intended hardware before release.
+
+## M22–23 · Measurement and replay
+
+Run `scripts/spatial-bench.sh 90` on a host with PipeWire, WirePlumber's policy-only profile and `dbus-run-session`. It launches a private server and null sink with no hardware monitors. Four channels in the same recording carry the virtual sink input and processed output, allowing a sample-clock comparison of impulse peaks. The optional duration accepts 3–3600 seconds, consuming about 768 kB of temporary disk space per second.
+
+| Metric | p50 | p95 | p99 |
+| --- | ---: | ---: | ---: |
+| Near ear, 360 impulses | 123 samples | 123 | 123 |
+| Far ear, 360 impulses | 135 samples | 135 | 135 |
+| Output node BUSY, 89 pw-top snapshots | 390.7 µs | 720.3 µs | 864.8 µs |
+
+On PipeWire 1.6.12, fixed stereo, 128-frame quantum, MIT KEMAR, i7-10750H, the measured additional monitor-to-monitor DSP peak delay was **2.5625/2.8125 ms** at 48 kHz. The maximum observed ERR counter across both Auricle nodes was zero. An initial timed recording collected 352 of 360 impulses and failed. The revised capture waits for playback to drain before termination. Both the 30-second and 90-second runs then collected every impulse (120/120 and 360/360). BUSY snapshots are periodic observations, not per-buffer percentiles. Neither the input device, Bluetooth path, real desktop routing, nor long-duration music playback was measured.
+
+`go test -run '^$' -bench Changed -benchmem ./internal/spatial` observed 63 allocations (2307 B) per moving stereo update before precomputing control names, and one allocation (192 B) after. This is control-thread work, separate from the real-time graph. `go test -race ./internal/headtrack` includes two hours of synthetic sensor time with polarity changes, packet gaps and quiet periods. No claim of a two-hour physical test follows.
+
+Relevant implementation commits are `5de497a` (M13), `5bcfcfe` (M14), `407221f` and `8bc3320` (M15–16), and `f664107` (M17). Next verify sound, routing, session polarity, primary changes and total Bluetooth latency using the intended device.

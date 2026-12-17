@@ -183,3 +183,17 @@ func TestControlNamesMatchGraph(t *testing.T) {
 		t.Errorf("expected control names missing from output: %v", want)
 	}
 }
+
+func BenchmarkChangedStereo(b *testing.B) {
+	p, err := spatial.NewPanner(bank24(), spatial.StereoSpeakers)
+	if err != nil {
+		b.Fatal(err)
+	}
+	p.Changed(0, 1e-3)
+	b.ReportAllocs()
+	var yaw float64
+	for b.Loop() {
+		yaw = math.Mod(yaw+1.37, 360)
+		_ = p.Changed(yaw, 1e-3)
+	}
+}

@@ -80,3 +80,48 @@ func BenchmarkFusion(b *testing.B) {
 		f.UpdateRate(sample(restingGravity, [3]int16{}), 100, 0.04)
 	}
 }
+
+func TestTwoHourTrackingReplay(t *testing.T) {
+	// Replay two hours at 25 Hz without wall-clock waits. Alternate measured
+	// signs between sessions and omit a packet every 10 seconds. The pose
+	// should settle without accumulating a bias during each quiet period.
+	rest := sample(restingGravity, [3]int16{})
+	f := headtrack.New(1, 0)
+	for minute := range 120 {
+		polarity := int16(1 - 2*(minute%2))
+		f.UpdateRate(rest, 0, 0.04)
+		if err := f.Calibrate("start"); err != nil {
+			t.Fatal(err)
+		}
+		for sigma := range 2 {
+			for range 25 {
+				f.UpdateRate(rest, polarity*int16(1-2*sigma)*235, 0.04)
+			}
+			if err := f.Calibrate([]string{"left", "center"}[sigma]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for range 5 {
+			for i := range 249 {
+				dt := 0.04
+				if i == 100 {
+					dt = 0.08
+				}
+				rate := int16(i%7 - 3)
+				if i < 25 {
+					rate += polarity * 235
+				}
+				pose := f.UpdateRate(rest, rate, dt)
+				if !pose.Calibrated || math.IsNaN(pose.Yaw) || math.Abs(pose.Yaw) > 60 || (i == 24 && pose.Yaw < 40) || (i == 248 && math.Abs(pose.Yaw) > 5) {
+					t.Fatalf("minute=%d sample=%d pose=%+v", minute, i, pose)
+				}
+			}
+		}
+		for range 200 {
+			f.UpdateRate(rest, 0, 0.04)
+		}
+		if f.UpdateRate(rest, 0, 2).Calibrated {
+			t.Fatal("stale session")
+		}
+	}
+}
