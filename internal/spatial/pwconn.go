@@ -1,6 +1,7 @@
 package spatial
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -41,7 +42,8 @@ var idPattern = regexp.MustCompile(`^\s*id (\d+),`)
 // Graph identifies a running spatial filter graph.
 type Graph struct {
 	// Node is the object id carrying the mixer controls. This is the graph's
-	// playback node, NOT the sink applications see, and it changes every time
+	// node exposing Props (capture or playback, depending on the PipeWire
+	// version), and it changes every time
 	// the graph is restarted.
 	Node int
 
@@ -55,8 +57,7 @@ type Graph struct {
 //
 // The node is identified by which one actually exposes the mixer controls.
 // Matching on node name looked simpler but is wrong twice over: the id is not
-// stable across restarts, and the controls live on the playback node while
-// the similarly named sink node has none.
+// stable across restarts, and the node exposing controls varies by version.
 func FindGraph() (*Graph, error) {
 	if _, err := exec.LookPath("pw-cli"); err != nil {
 		return nil, ErrNoPipeWireTools
@@ -165,6 +166,11 @@ func (c *pwConn) Write(gains []Gain) error {
 		return errors.New("connection closed")
 	}
 
+	if pipe, ok := c.stdin.(interface{ SetWriteDeadline(time.Time) error }); ok {
+		if err := pipe.SetWriteDeadline(time.Now().Add(250 * time.Millisecond)); err != nil {
+			return err
+		}
+	}
 	if _, err := io.WriteString(c.stdin, SetParamCommand(c.node, gains)); err != nil {
 		// A broken pipe means pw-cli died, which is not recoverable on this
 		// connection; the steerer surfaces it and the daemon can redial.
@@ -218,7 +224,9 @@ func SetParamCommand(node int, gains []Gain) string {
 
 // runPW executes a pw-cli subcommand and returns its output.
 func runPW(args ...string) (string, error) {
-	cmd := exec.Command("pw-cli", args...)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "pw-cli", args...)
 	out, err := cmd.Output()
 	if err != nil {
 		return "", err

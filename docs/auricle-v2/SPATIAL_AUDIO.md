@@ -22,3 +22,22 @@ The generator now calls [libmysofa](https://github.com/hoene/libmysofa) for a lo
 4. [OpenAL Soft](https://github.com/kcat/openal-soft/blob/master/core/hrtf.cpp) also handles HRTF interpolation. [Steam Audio](https://valvesoftware.github.io/steam-audio/doc/capi/hrtf.html) supports custom SOFA datasets. Both would require hosting an additional renderer for system playback. The existing virtual sink retains session-manager routing without a second audio callback or a new build-time runtime dependency.
 
 `go test -race ./internal/spatial` passes, including real Props readback after steering in a private graph. On this machine KEMAR front peaks at samples 128/128 (2.67 ms), +90° at 116/151, −90° at 151/116. The compensated +30° left response measures 0.51 at 60 Hz and 0.66 at 3.2 kHz. **FIR peaks exclude scheduling, Bluetooth and end-to-end latency.** No claim of Dolby decoding. No listening or xrun result follows from these checks.
+
+## M15 · Fixed and multichannel
+
+**Integration verified** for graph startup, gain readback and local routing declarations on PipeWire 1.6.12. Stereo uses ±30°. Six-channel PCM uses FL FR FC LFE RL RR with rear speakers at ±110°. Eight-channel PCM adds SL SR at ±90° and moves the rears to ±150°. The stereo output comes from the per-ear filter sum. LFE has its own delayed path. The intensity control crossfades the delayed direct downmix and the processed path in 5% steps. Changing layout or profile recreates the virtual sink. An invalid profile cannot replace an active graph. Switching an application to the virtual sink remains an explicit user choice.
+
+## M16 · Tracking and IPC
+
+**Integration verified** using synthetic poses on a real, isolated PipeWire server. `go test -race ./internal/spatial -run TestLiveModes` exercises 5.1 and 7.1, dry mixes, rejected profiles, simultaneous readers, wrong-device rejection, pose transfer and timeout by reading back the mixer gains. An opposing yaw rotates the horizontal field. Beyond 160 ms without a calibrated sample, steering returns in 3° control steps every 10 ms to Fixed. Tilt is exposed for visualization only. No temporal prediction or vertical HRIR interpolation is applied. IPC keeps the existing boolean. New examples use one JSON object per line.
+
+```json
+{"id":1,"method":"set_spatial_audio","params":{"enabled":true,"mode":"fixed","layout":"stereo","hrtf":"default","intensity":80}}
+{"id":2,"method":"set_spatial_audio","params":{"address":"AA:BB:CC:DD:EE:FF","mode":"tracked"}}
+{"id":3,"method":"spatial_calibrate","params":{"address":"AA:BB:CC:DD:EE:FF","action":"start"}}
+{"id":4,"method":"spatial_calibrate","params":{"address":"AA:BB:CC:DD:EE:FF","action":"left"}}
+{"id":5,"method":"spatial_calibrate","params":{"address":"AA:BB:CC:DD:EE:FF","action":"center"}}
+{"id":6,"method":"set_spatial_audio","params":{"enabled":false}}
+```
+
+Use the actual connected address. Face forward for start, turn left 30–90° for left and return forward for center. A later center resets the neutral direction. If the primary bud, ear placement or link changes, repeat the round trip. Only a fresh `head.calibrated` event provides a signed yaw. `state.spatial.mode` expresses intent, `active` reports a running graph and `tracking` indicates a fresh pose at snapshot time. The daemon never changes global audio settings.

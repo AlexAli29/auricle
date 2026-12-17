@@ -55,6 +55,7 @@ type Steerer struct {
 	conn    Conn
 	sign    int
 	enabled bool
+	mix     int
 
 	// current is the stage angle actually written, which lags the requested
 	// pose while rate limiting catches up.
@@ -75,7 +76,7 @@ func NewSteerer(panner *Panner, conn Conn) (*Steerer, error) {
 	if conn == nil {
 		return nil, errors.New("nil conn")
 	}
-	return &Steerer{panner: panner, conn: conn, sign: SignNormal}, nil
+	return &Steerer{panner: panner, conn: conn, sign: SignNormal, mix: 100}, nil
 }
 
 // SetSign sets the yaw polarity. Call whenever the primary bud changes.
@@ -153,6 +154,10 @@ func (s *Steerer) Err() error {
 // dropped rather than queued: they describe where the head was, and by the
 // time steering resumes that is stale.
 func (s *Steerer) Update(yaw float64) (float64, error) {
+	return s.step(yaw, maxStep)
+}
+
+func (s *Steerer) step(yaw, maxStep float64) (float64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -238,4 +243,42 @@ func (s *Steerer) writeLocked(angle float64) error {
 // Idle is how long a pose stream may be silent before the stage is eased
 // back to centre. Without this a dropped connection freezes the stage
 // wherever it happened to be, which sounds broken.
-const Idle = 3 * time.Second
+const Idle = 160 * time.Millisecond
+
+// Mix interpolates the direct and binaural paths in short control steps.
+// LFE bypasses spatialization and must not be doubled during the blend.
+func (s *Steerer) Mix(percent int, layout string) error {
+	if percent < 0 || percent > 100 {
+		return errors.New("invalid mix")
+	}
+	for {
+		s.mu.Lock()
+		if !s.enabled || s.failed != nil {
+			err := s.failed
+			s.mu.Unlock()
+			return err
+		}
+		next := s.mix + min(5, max(-5, percent-s.mix))
+		wet := float64(next) / 100
+		headroom := map[string]float64{"stereo": 1, "5.1": 0.5, "7.1": 0.4}[layout]
+		var gains []Gain
+		for _, ear := range []string{"L", "R"} {
+			gains = append(gains, Gain{"blend" + ear + ":Gain 1", wet * headroom}, Gain{"blend" + ear + ":Gain 2", (1 - wet) * headroom})
+			if layout != "stereo" {
+				gains = append(gains, Gain{"blend" + ear + ":Gain 3", wet * 0.7071 * headroom})
+			}
+		}
+		err := s.conn.Write(gains)
+		if err != nil {
+			s.failed = err
+			s.enabled = false
+		} else {
+			s.mix = next
+		}
+		s.mu.Unlock()
+		if err != nil || next == percent {
+			return err
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}

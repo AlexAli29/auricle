@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -254,4 +255,73 @@ func testImpulse(t *testing.T, bank string) {
 		}
 		t.Logf("HRIR %s peak at %v samples, 48 kHz", az, peaks)
 	}
+}
+
+func TestLiveModesAndMultichannel(t *testing.T) {
+	privateServer(t)
+	c := spatial.NewController(quiet())
+	t.Cleanup(func() { _ = c.Close() })
+	opts := spatial.Options{Mode: "fixed", Address: "A", Intensity: 80, Layout: "5.1", HRTF: "default"}
+	for _, layout := range []string{"5.1", "7.1"} {
+		opts.Layout = layout
+		if err := c.Configure(t.Context(), opts); err != nil {
+			t.Fatalf("layout %s: %v", layout, err)
+		}
+		g, err := spatial.FindGraph()
+		if err != nil {
+			t.Fatal(err)
+		}
+		verifyGain(t, g.Node, "m000:Gain 3", "1.000000")
+		if layout == "7.1" {
+			verifyGain(t, g.Node, "m090:Gain 7", "1.000000")
+			verifyGain(t, g.Node, "blendL:Gain 1", "0.320000")
+		}
+		c.PoseFrom("A", 90)
+		if c.Status().Tracking {
+			t.Fatal("fixed mode accepted pose")
+		}
+	}
+	opts.Mode = "tracked"
+	if err := c.Configure(t.Context(), opts); err != nil {
+		t.Fatal(err)
+	}
+	c.PoseFrom("B", 90)
+	if c.Status().Tracking {
+		t.Fatal("another accessory steered the graph")
+	}
+	g, err := spatial.FindGraph()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.PoseFrom("A", 15)
+	if !c.Status().Tracking {
+		t.Fatal("missing fresh tracking status")
+	}
+	verifyGain(t, g.Node, "m015:Gain 1", "1.000000")
+	verifyGain(t, g.Node, "m345:Gain 3", "1.000000")
+	verifyGain(t, g.Node, "m030:Gain 1", "1.000000")
+	if c.Status().Tracking {
+		t.Fatal("stale tracking state")
+	}
+	opts.HRTF = "../unauthorized.sofa"
+	if err := c.Configure(t.Context(), opts); err == nil || !c.Active() {
+		t.Fatal("bad profile changed graph")
+	}
+	opts.HRTF = "default"
+	opts.Intensity = 0
+	var readers sync.WaitGroup
+	for i := range 3 {
+		readers.Go(func() {
+			for range 100 {
+				c.PoseFrom("A", float64(i))
+				_ = c.Status()
+			}
+		})
+	}
+	if err := c.Configure(t.Context(), opts); err != nil {
+		t.Fatal(err)
+	}
+	readers.Wait()
+	verifyGain(t, g.Node, "blendR:Gain 1", "0.000000")
+	verifyGain(t, g.Node, "blendR:Gain 2", "0.400000")
 }

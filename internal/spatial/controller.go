@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"math"
+	"slices"
 	"sync"
 	"time"
 )
@@ -19,7 +22,14 @@ import (
 // with nothing steering it, or a virtual sink lingering after the feature was
 // switched off.
 type Controller struct {
-	mu sync.Mutex
+	mu       sync.Mutex
+	op       sync.Mutex
+	step     sync.Mutex
+	opts     Options
+	profiles []string
+	timer    *time.Timer
+	target   float64
+	bank     string
 
 	log     *slog.Logger
 	runner  *Runner
@@ -53,7 +63,7 @@ func NewController(log *slog.Logger) *Controller {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Controller{log: log}
+	return &Controller{log: log, opts: Options{Mode: "off", Layout: "stereo", HRTF: "default", Intensity: 100}}
 }
 
 // Available reports whether the feature could run here, with a reason if not.
@@ -63,8 +73,9 @@ func (c *Controller) Available() error {
 	if time.Since(c.prereqAt) > prereqTTL {
 		c.mu.Unlock()
 		err := CheckPrerequisites()
+		profiles := slices.Sorted(maps.Keys(Profiles()))
 		c.mu.Lock()
-		c.prereqErr, c.prereqAt = err, time.Now()
+		c.prereqErr, c.prereqAt, c.profiles = err, time.Now(), profiles
 	}
 	err, unavail := c.prereqErr, c.unavail
 	c.mu.Unlock()
@@ -96,50 +107,108 @@ func (c *Controller) Active() bool {
 // presents. Applications and the desktop see this as an ordinary sink.
 const SinkName = "auricle_spatial"
 
-// Enable provisions if needed, starts the graph, and begins steering.
-//
-// First call on a machine takes a few seconds because the impulse responses
-// are derived then; afterwards it is fast. Blocking is deliberate -- the
-// caller decides whether to run it off the hot path.
-func (c *Controller) Enable(ctx context.Context) error {
-	c.mu.Lock()
-	if c.enabled && c.runner != nil && c.runner.Running() {
-		c.mu.Unlock()
+// Options describes a system-wide graph. Only the selected accessory can steer it.
+type Options struct {
+	Mode      string `json:"mode"`
+	Address   string `json:"address,omitempty"`
+	Layout    string `json:"layout"`
+	HRTF      string `json:"hrtf"`
+	Intensity int    `json:"intensity"`
+}
+
+// Speakers returns the matching input slots from build-graph.py. Slot 4 is
+// non-directional LFE, delayed and summed separately in the graph.
+func Speakers(layout string) []Speaker {
+	switch layout {
+	case "stereo":
+		return StereoSpeakers
+	case "5.1":
+		return []Speaker{{1, 30}, {2, -30}, {3, 0}, {5, 110}, {6, -110}}
+	case "7.1":
+		return []Speaker{{1, 30}, {2, -30}, {3, 0}, {5, 150}, {6, -150}, {7, 90}, {8, -90}}
+	default:
 		return nil
 	}
-	c.enabled = true
-	c.unavail = nil
-	c.prereqAt = time.Time{} // re-probe: the user may have just installed something
-	c.mu.Unlock()
+}
 
-	if err := c.start(ctx); err != nil {
-		c.mu.Lock()
-		c.unavail = err
-		c.mu.Unlock()
-		// Tear down whatever came up, so a failure never leaves a half-built
-		// graph or a stray sink behind.
-		c.teardown()
-		return err
+func (o Options) Validate() error {
+	if o.Mode != "off" && o.Mode != "fixed" && o.Mode != "tracked" {
+		return errors.New("expected off, fixed or tracked mode")
+	}
+	if o.Intensity < 0 || o.Intensity > 100 {
+		return errors.New("intensity must be 0–100")
+	}
+	if Speakers(o.Layout) == nil {
+		return errors.New("expected stereo, 5.1 or 7.1 layout")
 	}
 	return nil
 }
 
-func (c *Controller) start(ctx context.Context) error {
-	paths, err := DefaultPaths()
-	if err != nil {
+// Enable is the low-level entry point for a caller supplying calibrated poses.
+func (c *Controller) Enable(ctx context.Context) error {
+	return c.Configure(ctx, Options{Mode: "tracked", Layout: "stereo", HRTF: "default", Intensity: 100})
+}
+
+// Configure serializes changes from IPC clients. Preparation finishes before
+// retiring a working graph, so an invalid personal profile cannot disrupt it.
+func (c *Controller) Configure(ctx context.Context, opts Options) error {
+	if err := opts.Validate(); err != nil {
 		return err
 	}
-	if err := Provision(ctx, paths); err != nil {
-		return err
+	c.op.Lock()
+	defer c.op.Unlock()
+	c.mu.Lock()
+	current, steerer := c.opts, c.steerer
+	c.mu.Unlock()
+	if opts.Mode == "off" {
+		c.disable(opts)
+		return nil
+	}
+	if current.Layout == opts.Layout && current.HRTF == opts.HRTF && c.Active() {
+		if err := steerer.Mix(opts.Intensity, opts.Layout); err != nil {
+			return err
+		}
+		c.mu.Lock()
+		c.opts = opts
+		if opts.Mode != "tracked" || opts.Address != current.Address {
+			c.lastPose = time.Time{}
+			c.target = 0
+			c.scheduleLocked(0)
+		}
+		c.mu.Unlock()
+		return nil
 	}
 
+	paths, err := DefaultPaths()
+	if err == nil {
+		err = provision(ctx, paths, opts.HRTF, opts.Layout)
+	}
+	if err != nil && c.Active() {
+		return err
+	}
+	c.teardown()
+	c.mu.Lock()
+	c.enabled, c.opts, c.unavail, c.prereqAt = true, opts, nil, time.Time{}
+	c.mu.Unlock()
+	if err == nil {
+		err = c.start(ctx, paths, opts)
+	}
+	if err != nil {
+		c.mu.Lock()
+		c.unavail = err
+		c.mu.Unlock()
+	}
+	return err
+}
+
+func (c *Controller) start(ctx context.Context, paths *Paths, opts Options) error {
 	runner := NewRunner(paths.Conf)
 	graph, err := runner.Start(ctx)
 	if err != nil {
 		return err
 	}
 
-	panner, err := NewPanner(graph.Azimuths, StereoSpeakers)
+	panner, err := NewPanner(graph.Azimuths, Speakers(opts.Layout))
 	if err != nil {
 		_ = runner.Stop()
 		return fmt.Errorf("bank from the running graph is unusable: %w", err)
@@ -163,8 +232,13 @@ func (c *Controller) start(ctx context.Context) error {
 		return err
 	}
 
+	if err := steerer.Mix(opts.Intensity, opts.Layout); err != nil {
+		_ = steerer.Stop()
+		_ = runner.Stop()
+		return err
+	}
 	c.mu.Lock()
-	c.runner, c.steerer = runner, steerer
+	c.runner, c.steerer, c.bank = runner, steerer, paths.Bank
 	c.lastPose = time.Time{}
 	c.mu.Unlock()
 
@@ -176,18 +250,33 @@ func (c *Controller) start(ctx context.Context) error {
 // Disable stops steering, centres the stage and shuts the graph down, which
 // removes the virtual sink.
 func (c *Controller) Disable() error {
+	c.op.Lock()
+	defer c.op.Unlock()
 	c.mu.Lock()
-	c.enabled = false
+	opts := c.opts
+	c.mu.Unlock()
+	opts.Mode = "off"
+	c.disable(opts)
+	return nil
+}
+
+func (c *Controller) disable(opts Options) {
+	c.mu.Lock()
+	c.enabled, c.opts, c.unavail = false, opts, nil
 	c.mu.Unlock()
 	c.teardown()
 	c.log.Info("spatial audio disabled")
-	return nil
 }
 
 func (c *Controller) teardown() {
 	c.mu.Lock()
 	steerer, runner := c.steerer, c.runner
 	c.steerer, c.runner = nil, nil
+	if c.timer != nil {
+		c.timer.Stop()
+		c.timer = nil
+	}
+	c.target, c.lastPose = 0, time.Time{}
 	c.mu.Unlock()
 
 	// Order matters: centre and release the controls before the graph they
@@ -204,28 +293,65 @@ func (c *Controller) teardown() {
 	}
 }
 
-// Pose follows a head orientation. yaw is degrees of leftward rotation from
-// the fusion filter. Calls while disabled are ignored, so the daemon can feed
-// it unconditionally from the sensor stream.
-func (c *Controller) Pose(yaw float64) {
+// Pose is for calibrated callers with no selected accessory.
+func (c *Controller) Pose(yaw float64) { c.PoseFrom("", yaw) }
+
+// PoseFrom coalesces updates on the control path. No PipeWire write or
+// process teardown runs on the Bluetooth reader goroutine.
+func (c *Controller) PoseFrom(address string, yaw float64) {
 	c.mu.Lock()
-	steerer := c.steerer
-	if !c.enabled || steerer == nil {
-		c.mu.Unlock()
+	defer c.mu.Unlock()
+	if !c.enabled || c.steerer == nil || c.opts.Mode != "tracked" || address != c.opts.Address || math.IsNaN(yaw) || math.IsInf(yaw, 0) {
 		return
 	}
 	c.lastPose = time.Now()
-	c.mu.Unlock()
+	c.target = wrap180(yaw)
+	c.scheduleLocked(0)
+}
 
-	if _, err := steerer.Update(yaw); err != nil {
-		// Steering has stopped itself and recorded why. Remember the reason
-		// but keep `enabled` set: the user still wants the feature, and the
-		// graph may come back.
-		c.mu.Lock()
-		c.unavail = err
+func (c *Controller) scheduleLocked(delay time.Duration) {
+	if c.timer == nil {
+		c.timer = time.AfterFunc(delay, c.Tick)
+	} else {
+		c.timer.Reset(delay)
+	}
+}
+
+// Tick interpolates motion between samples and smoothly returns to Fixed
+// when poses expire. Only transitions or a pending expiry need a timer.
+func (c *Controller) Tick() {
+	c.step.Lock()
+	defer c.step.Unlock()
+	c.mu.Lock()
+	st := c.steerer
+	if !c.enabled || st == nil || c.unavail != nil {
 		c.mu.Unlock()
+		return
+	}
+	if time.Since(c.lastPose) >= Idle {
+		c.target = 0
+		c.lastPose = time.Time{}
+	}
+	target, last := c.target, c.lastPose
+	c.mu.Unlock()
+	actual, err := st.step(target, 3)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if st != c.steerer {
+		return
+	}
+	if err != nil {
+		c.unavail = err
 		c.log.Warn("spatial steering failed", "err", err)
-		c.teardown()
+		return
+	}
+	if last != c.lastPose || target != c.target {
+		return
+	}
+	if math.Abs(wrap180(actual-float64(st.Sign())*target)) > 0.001 {
+		c.scheduleLocked(10 * time.Millisecond)
+	} else if !last.IsZero() {
+		c.scheduleLocked(Idle - time.Since(last))
 	}
 }
 
@@ -254,52 +380,31 @@ func (c *Controller) Recentre() {
 	}
 }
 
-// Tick eases the stage back to centre when the pose stream goes quiet, and is
-// meant to be called on a timer. Without it a dropped sensor connection would
-// freeze the stage wherever it happened to be, which sounds broken and has no
-// obvious cause from the user's side.
-func (c *Controller) Tick() {
-	c.mu.Lock()
-	steerer, last := c.steerer, c.lastPose
-	enabled := c.enabled
-	c.mu.Unlock()
-
-	if !enabled || steerer == nil || last.IsZero() {
-		return
-	}
-	if time.Since(last) < Idle {
-		return
-	}
-	if err := steerer.Recentre(); err != nil {
-		c.log.Debug("recentring idle spatial stage", "err", err)
-	}
-	c.mu.Lock()
-	// Only recentre once per quiet period.
-	c.lastPose = time.Time{}
-	c.mu.Unlock()
-}
-
 // Status describes the feature for the UI and diagnostics.
 type Status struct {
-	Enabled   bool   `json:"enabled"`
-	Active    bool   `json:"active"`
-	Available bool   `json:"available"`
-	Sink      string `json:"sink,omitempty"`
-	Reason    string `json:"reason,omitempty"`
-	Fix       string `json:"fix,omitempty"`
+	Options
+	Profiles  []string `json:"profiles"`
+	Tracking  bool     `json:"tracking"`
+	Enabled   bool     `json:"enabled"`
+	Active    bool     `json:"active"`
+	Available bool     `json:"available"`
+	Sink      string   `json:"sink,omitempty"`
+	Reason    string   `json:"reason,omitempty"`
+	Fix       string   `json:"fix,omitempty"`
 }
 
 // Status reports the current state, including why the feature is unavailable
 // so the UI can say something useful rather than showing a dead switch.
 func (c *Controller) Status() Status {
-	s := Status{
-		Enabled: c.Enabled(),
-		Active:  c.Active(),
-	}
+	err := c.Available()
+	c.mu.Lock()
+	s := Status{Options: c.opts, Enabled: c.enabled, Profiles: append([]string{}, c.profiles...)}
+	s.Active = c.enabled && c.runner != nil && c.runner.Running() && c.steerer != nil && c.steerer.Enabled()
+	s.Tracking = s.Active && c.opts.Mode == "tracked" && time.Since(c.lastPose) < Idle
+	c.mu.Unlock()
 	if s.Active {
 		s.Sink = SinkName
 	}
-	err := c.Available()
 	s.Available = err == nil
 	if err != nil {
 		var missing *Missing
@@ -313,10 +418,4 @@ func (c *Controller) Status() Status {
 }
 
 // Close shuts the feature down for daemon exit.
-func (c *Controller) Close() error {
-	c.mu.Lock()
-	c.enabled = false
-	c.mu.Unlock()
-	c.teardown()
-	return nil
-}
+func (c *Controller) Close() error { return c.Disable() }
