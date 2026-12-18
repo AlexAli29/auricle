@@ -1,25 +1,25 @@
-name: Retry v2.0.0 after checkout failure
+name: Identify the failing Go test on the v2.0.0 main build
 
 on:
   push:
     branches: [codex/retry-release-v2.0.0]
 
 permissions:
-  actions: write
+  actions: read
 
 jobs:
-  retry:
-    if: github.event.created && github.repository == 'AlexAli29/auricle' && github.actor == 'AlexAli29'
+  test-summary:
+    if: github.repository == 'AlexAli29/auricle' && github.actor == 'AlexAli29'
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: Retry only failed jobs in the original tag run
+      - name: Annotate only Go test names and source locations
         env:
           GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
-          run=50378214822
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e '
-            .head_sha == "795148ad886cb46981abaa4d15712635d3870a19" and
-            .head_branch == "v2.0.0" and .path == ".github/workflows/release.yml" and
-            .run_attempt == 1 and .conclusion == "failure"'
-          gh run rerun "$run" --failed --repo "$GITHUB_REPOSITORY"
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/155430290359/logs" |
+            grep -oE -- '--- FAIL: Test[A-Za-z0-9_]+|[a-zA-Z0-9_]+_test\.go:[0-9]+|WARNING: DATA RACE|race detected during execution of test|condition timed out|panic:|fatal error:|FAIL[[:space:]]+github.com/AlexAli29/auricle/internal/[a-z/]+' |
+            sort -u | head -30 | while read -r label; do
+              echo "::notice title=Go test summary::$label"
+            done
