@@ -1,13 +1,18 @@
 use super::*;
 use crate::design::*;
+use crate::segments::{SegmentIcon, Segments};
 use auricle_desktop::{
-    device::{NOISE, PARTS, Position, batteries, placement},
+    device::{NOISE, PARTS, Position, artwork, batteries, headset, parts, placement},
     motion::*,
 };
 
 impl Shell {
     pub fn go(&mut self, i: usize, cx: &mut Context<Self>) {
         self.opts.page = i;
+        self.drag = None;
+        self.motion.preview = None;
+        self.motion.hover = None;
+        self.motion.pressed = None;
         if i == 2 {
             self.save(Job::Load)
         }
@@ -28,6 +33,7 @@ impl Shell {
                 "Профили",
                 "Настройки",
                 "Проверка",
+                #[cfg(feature = "simulator")]
                 "Симулятор",
             ]
         } else {
@@ -38,102 +44,44 @@ impl Shell {
                 "Profiles",
                 "Settings",
                 "Checks",
+                #[cfg(feature = "simulator")]
                 "Simulator",
             ]
         };
-        let n = if self.opts.sim { 7 } else { 6 };
+        let n = self.opts.page_count();
         let unit = (w - 10.) / n as f32;
         let i = self.opts.page;
-        let x = self
-            .motion
-            .value("tab", i as f32, TAB)
-            .clamp(0., n as f32 - 1.);
-        let press = self.motion.value("press", self.pressed as u8 as f32, PRESS);
-        let stretch = (x - i as f32).abs().min(1.) * unit * 0.08;
-        let mut bar = p
-            .glass(self.angle)
-            .flex()
-            .flex_row()
-            .items_center()
-            .p(px(4.))
-            .w(px(w))
-            .h(px(61.))
-            .flex_none()
-            .child(
-                div()
-                    .absolute()
-                    .left(px(5. + unit * x + press * 2. - stretch))
-                    .top(px(5. + press * 2.))
-                    .h(px(51. - press * 4.))
-                    .w(px(unit - press * 4. + stretch * 2.))
-                    .bg(p.selection(self.angle))
-                    .border_1()
-                    .border_color(rgba(if p.dark { 0xffffff22 } else { 0xffffffcc }))
-                    .rounded(px(17.))
-                    .shadow_sm(),
-            );
+        let mut bar = Segments::new("tab");
         for (idx, name) in PAGES.iter().enumerate().take(n) {
-            let color = if i == idx { p.blue } else { p.muted };
-            let h = self
-                .motion
-                .value(name, (self.hover == Some(idx)) as u8 as f32, PRESS)
-                .clamp(0., 1.);
-            bar = bar.child(
-                col()
-                    .id(*name)
-                    .w(px(unit))
-                    .h_full()
-                    .justify_center()
-                    .items_center()
-                    .gap(px(3.))
-                    .cursor_pointer()
-                    .rounded(px(17.))
-                    .bg(Hsla::from(rgba(0x7d96bb23)).opacity(h))
-                    .on_hover(cx.listener(move |s, v: &bool, _, cx| {
-                        if *v {
-                            s.hover = Some(idx)
-                        } else if s.hover == Some(idx) {
-                            s.hover = None;
-                            s.pressed = false
-                        }
-                        cx.notify()
-                    }))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|s, _, _, cx| {
-                            s.pressed = true;
-                            cx.notify()
-                        }),
+            let slot = col()
+                .w(px(unit))
+                .h_full()
+                .justify_center()
+                .items_center()
+                .gap(px(3.))
+                .child(SegmentIcon(name, 22.))
+                .when(unit > 72., |el| {
+                    el.child(
+                        div()
+                            .text_size(px(11.))
+                            .line_height(px(13.))
+                            .child(labels[idx]),
                     )
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(|s, _, _, cx| {
-                            s.pressed = false;
-                            cx.notify()
-                        }),
-                    )
-                    .on_click(cx.listener(move |s, _, _, cx| s.go(idx, cx)))
-                    .child(
-                        row()
-                            .justify_center()
-                            .size(px(23.))
-                            .child(icon(name, 22. + h, color)),
-                    )
-                    .when(unit > 72. || idx == i && unit > 62., |el| {
-                        el.child(
-                            div()
-                                .text_size(px(11.))
-                                .line_height(px(13.))
-                                .text_color(rgb(color))
-                                .child(labels[idx]),
-                        )
-                    }),
+                });
+            bar.push(
+                slot,
+                i == idx,
+                cx.listener(move |s, _, _, cx| s.go(idx, cx)),
             );
         }
-        bar
+        bar.bar(w, 61., &mut self.motion, p, cx)
     }
 
     pub fn hero(&mut self, p: Palette, d: &Value, w: f32) -> AnyElement {
+        let art = artwork(d);
+        if art == "max" {
+            return product::illustration(art, w, p.dark).into_any_element();
+        }
         let [l, r] = placement(d);
         let left = self
             .motion
@@ -150,21 +98,23 @@ impl Shell {
         let open = match d["lid"].as_str() {
             Some("open") => true,
             Some("closed") => false,
-            _ => return product::pair(w, p.dark, [wl, wr], [left, right]).into_any_element(),
+            _ => {
+                return product::product(art, w, p.dark, [wl, wr], [left, right], None, None)
+                    .into_any_element();
+            }
         };
         if [l, r].contains(&Position::Unknown) {
-            return product::illustration(w, p.dark).into_any_element();
+            return product::illustration(art, w, p.dark).into_any_element();
         }
         let lid = self.motion.from("lid", 0., open as u8 as f32, OBJECT);
         let case = batteries(d, true)[2];
         product::product(
+            art,
             w,
-            lid,
-            left,
-            right,
-            wl,
-            wr,
             p.dark,
+            [wl, wr],
+            [left, right],
+            Some(lid),
             case.level.filter(|_| case.live && open).map(|v| v == 100),
         )
         .into_any_element()
@@ -172,14 +122,21 @@ impl Shell {
 
     pub fn battery_row(&mut self, p: Palette, d: &Value, w: f32) -> Div {
         let small = w < 450.;
-        let labels = if self.ru() {
+        let single = headset(d);
+        let labels = if single {
+            [self.tr("Headphones", "Наушники"), "", ""]
+        } else if self.ru() {
             ["Левый", "Правый", "Кейс"]
         } else {
             ["Left", "Right", "Case"]
         };
         let pos = placement(d);
         let mut block = row().w_full().justify_around().flex_none().py(px(6.));
-        for (i, b) in batteries(d, true).into_iter().enumerate() {
+        for (i, b) in batteries(d, true)
+            .into_iter()
+            .take(parts(d).len())
+            .enumerate()
+        {
             let target = b.level.unwrap_or(0) as f32;
             let amount = self
                 .motion
@@ -212,6 +169,8 @@ impl Shell {
                 self.tr("Last seen", "Архив")
             } else if b.charging {
                 self.tr("Charging", "Зарядка")
+            } else if single {
+                self.tr("Battery", "Заряд")
             } else if i == 2 {
                 match d["lid"].as_str() {
                     Some("closed") => self.tr("Closed", "Закрыт"),
@@ -284,63 +243,27 @@ impl Shell {
             .collect::<Vec<_>>();
         let n = modes.len() as f32;
         let unit = (w - 10.) / n;
-        let active = modes.iter().position(|(_, k)| d["noise_mode"] == **k);
-        let mut bar = p
-            .glass(self.angle)
-            .flex()
-            .flex_row()
-            .items_center()
-            .p(px(4.))
-            .w(px(w))
-            .h(px(76.))
-            .flex_none();
-        if let Some(index) = active {
-            let x = self
-                .motion
-                .value("noise", index as f32, TAB)
-                .clamp(0., n - 1.);
-            bar = bar.child(
-                div()
-                    .absolute()
-                    .top(px(5.))
-                    .left(px(5. + unit * x))
-                    .w(px(unit))
-                    .h(px(66.))
-                    .rounded(px(17.))
-                    .bg(rgb(p.surface))
-                    .shadow_sm(),
-            )
-        }
-        for (slot, (idx, &k)) in modes.into_iter().enumerate() {
-            let c = if Some(slot) == active {
-                p.blue
-            } else {
-                p.muted
-            };
-            bar = bar.child(
-                col()
-                    .id(k)
-                    .w(px(unit))
-                    .h_full()
-                    .rounded(px(17.))
-                    .items_center()
-                    .justify_center()
-                    .gap(px(5.))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgba(0x668bd313)))
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.invoke("set_noise_mode", json!({"mode":k}), cx)
-                    }))
-                    .child(icon(k, 24., c))
-                    .child(
-                        div()
-                            .text_size(px(if unit < 104. { 10. } else { 13. }))
-                            .text_color(rgb(c))
-                            .child(labels[idx]),
-                    ),
+        let mut bar = Segments::new("listening-mode");
+        for (idx, &k) in modes {
+            let slot = col()
+                .w(px(unit))
+                .h_full()
+                .items_center()
+                .justify_center()
+                .gap(px(5.))
+                .child(SegmentIcon(k, 24.))
+                .child(
+                    div()
+                        .text_size(px(if unit < 104. { 10. } else { 13. }))
+                        .child(labels[idx]),
+                );
+            bar.push(
+                slot,
+                d["noise_mode"] == k,
+                cx.listener(move |s, _, _, cx| s.invoke("set_noise_mode", json!({"mode":k}), cx)),
             );
         }
-        bar
+        bar.bar(w, 76., &mut self.motion, p, cx)
     }
 
     fn overview(&mut self, p: Palette, w: f32, cx: &mut Context<Self>) -> Div {
@@ -352,10 +275,10 @@ impl Shell {
             .items_center()
             .gap(px(if hud || quick { 6. } else { 12. }));
         if d.is_null() {
-            let offline = self.sender.is_none() && !self.opts.sim;
+            let offline = self.sender.is_none() && !self.opts.simulated();
             return page
                 .pt(px(36.))
-                .child(product::illustration(w.min(345.), p.dark))
+                .child(product::illustration("pro3", w.min(345.), p.dark))
                 .child(
                     div()
                         .text_size(px(23.))
@@ -453,14 +376,10 @@ impl Shell {
                 ),
         );
         if !quick || hud {
-            if d["model_kind"] == "airpods_max" {
-                page = page.child(icon("bluetooth", 84., p.blue))
-            } else {
-                page = page.child(self.hero(p, &d, w.min(if hud { 205. } else { 410. })))
-            }
+            page = page.child(self.hero(p, &d, w.min(if hud { 205. } else { 410. })))
         }
         page = page.child(self.battery_row(p, &d, w));
-        if hud || self.opts.replay.is_some() {
+        if hud || self.opts.replaying() {
             return page;
         }
         if d["aap_connected"] == true && d["capabilities"]["noise_control"] == true {
@@ -503,7 +422,9 @@ impl Shell {
                     cx,
                 ))
             }
-            if let Some(mic) = d["levels"]["microphone"].as_i64() {
+            if !headset(&d)
+                && let Some(mic) = d["levels"]["microphone"].as_i64()
+            {
                 group = group.child(self.level(
                     "microphone",
                     self.tr("Microphone", "Микрофон"),
@@ -516,9 +437,11 @@ impl Shell {
         if self.state["spatial"]["available"] == true {
             let label = self.tr("Spatial Audio", "Пространственный звук");
             if quick {
-                group = group
-                    .child(p.description(self.tr("Spatial Audio", "Пространственный звук")))
-                    .child(self.spatial_modes(p, cx))
+                if self.state["spatial"].get("mode").is_some() {
+                    group = group
+                        .child(p.description(self.tr("Spatial Audio", "Пространственный звук")));
+                }
+                group = group.child(self.spatial_modes(p, cx))
             } else {
                 let mode = self.spatial_name();
                 group = group.child(
@@ -591,6 +514,14 @@ impl Shell {
         page
     }
 
+    fn release(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.drag = None;
+        self.motion.preview = None;
+        if self.motion.pressed.take().is_some() {
+            cx.notify();
+        }
+    }
+
     fn key(&mut self, e: &KeyDownEvent, win: &mut Window, cx: &mut Context<Self>) {
         let key = &e.keystroke;
         if let Some(value) = &mut self.edit {
@@ -618,7 +549,7 @@ impl Shell {
             win.remove_window()
         } else if key.modifiers.control
             && let Ok(i) = key.key.parse::<usize>()
-            && (1..=if self.opts.sim { 7 } else { 6 }).contains(&i)
+            && (1..=self.opts.page_count()).contains(&i)
         {
             self.go(i - 1, cx);
         }
@@ -650,8 +581,12 @@ impl Render for Shell {
                 WindowAppearance::Dark | WindowAppearance::VibrantDark
             ),
         };
-        let p = Palette::new(dark, self.prefs["solid"] == true);
-        self.motion.begin(self.prefs["reduce"] == true);
+        let reduced = self.prefs["reduce"] == true;
+        self.motion.begin(reduced);
+        let light = self
+            .motion
+            .value("light", if reduced { 0.35 } else { self.light }, TAB);
+        let p = Palette::new(dark, self.prefs["solid"] == true, light);
         let width = f32::from(win.viewport_size().width);
         let w = (width - if width < 500. { 24. } else { 48. }).clamp(290., 570.);
         let panel = self.opts.hud || self.opts.quick;
@@ -664,24 +599,19 @@ impl Render for Shell {
             .on_key_down(cx.listener(Self::key))
             .items_center()
             .gap(px(if panel { 5. } else { 13. }))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::release))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::release))
             .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, _, cx| {
                 if s.prefs["solid"] != true && s.prefs["reduce"] != true {
-                    let angle = 125. + f32::from(e.position.x) * 90. / width;
-                    if (s.angle - angle).abs() > 3. {
-                        s.angle = angle;
+                    let light = (f32::from(e.position.x) / width.max(1.)).clamp(0., 1.);
+                    if (s.light - light).abs() > 0.005 {
+                        s.light = light;
                         cx.notify()
                     }
                 }
             }))
-            .bg(if p.solid {
-                rgb(p.base).into()
-            } else {
-                linear_gradient(
-                    176.,
-                    linear_color_stop(rgba(if dark { 0x202c40f8 } else { 0xdce8faf8 }), 0.),
-                    linear_color_stop(rgb(p.base), 0.77),
-                )
-            });
+            .when(p.solid, |el| el.bg(rgb(p.base)))
+            .when(!p.solid, |el| el.child(crate::glass::backdrop(p)));
         let mut head = row()
             .w(px(w))
             .h(px(if panel { 32. } else { 42. }))
@@ -695,13 +625,14 @@ impl Render for Shell {
                     .child(icon("pods", 18., p.text))
                     .child(div().font_weight(FontWeight::SEMIBOLD).child("Auricle")),
             );
-        if self.opts.sim {
+        #[cfg(feature = "simulator")]
+        if self.opts.sim && !self.opts.demo {
             head = head.child(
                 div()
                     .text_size(px(11.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(p.blue))
-                    .child(if self.opts.replay.is_some() {
+                    .child(if self.opts.replaying() {
                         "SIM · REPLAY"
                     } else {
                         self.tr("SIMULATOR", "СИМУЛЯТОР")
@@ -782,6 +713,7 @@ impl Render for Shell {
             3 => self.profiles(p, cx),
             4 => self.settings_page(p, cx),
             5 => self.diagnostics(p, cx),
+            #[cfg(feature = "simulator")]
             6 => self.simulation(p, cx),
             _ => self.overview(p, w, cx),
         };

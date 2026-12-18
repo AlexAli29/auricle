@@ -6,7 +6,8 @@ pub struct Curve(pub f32, pub f32, pub f32);
 pub const OBJECT: Curve = Curve(1., 220., 26.);
 pub const CONTROL: Curve = Curve(1., 640., 46.);
 pub const TAB: Curve = Curve(1., 380., 35.);
-pub const PRESS: Curve = Curve(1., 2400., 88.);
+pub const PRESS: Curve = Curve(1., 1250., 62.);
+pub const SLIDE: Curve = Curve(1., 490., 37.);
 
 #[derive(Default)]
 struct Spring {
@@ -47,6 +48,9 @@ pub struct Motion {
     dt: f32,
     reduced: bool,
     pub active: bool,
+    pub hover: Option<String>,
+    pub pressed: Option<String>,
+    pub preview: Option<(&'static str, usize)>,
 }
 impl Motion {
     pub fn begin(&mut self, reduced: bool) {
@@ -56,6 +60,11 @@ impl Motion {
             .replace(now)
             .map_or(0., |t| now.duration_since(t).as_secs_f32())
             .min(0.04);
+        // An input after rest has only just happened. No part of the idle
+        // interval belongs to the new transition.
+        if !self.active {
+            self.dt = 0.;
+        }
         self.active = false;
         self.reduced = reduced;
     }
@@ -91,6 +100,26 @@ mod tests {
         }
         assert_eq!(s.x, 0.);
     }
+    #[test]
+    fn switches_start_at_rest_and_reduced_motion_cancels_in_flight() {
+        let mut motion = Motion::default();
+        motion.begin(false);
+        assert_eq!(motion.value("switch", 0., SLIDE), 0.);
+        motion.last = Some(Instant::now() - std::time::Duration::from_secs(2));
+        motion.begin(false);
+        assert_eq!(motion.value("switch", 1., SLIDE), 0.);
+        assert!(motion.active);
+        motion.dt = 1. / 60.;
+        let mid = motion.value("switch", 1., SLIDE);
+        assert!(mid > 0. && mid < 1.);
+        motion.begin(true);
+        assert_eq!(motion.value("switch", 1., SLIDE), 1.);
+        assert!(!motion.active);
+        motion.begin(false);
+        assert_eq!(motion.value("switch", 1., SLIDE), 1.);
+        assert!(!motion.active);
+    }
+
     #[test]
     fn refresh_independent() {
         for hz in [60, 90, 120, 144, 165, 240] {

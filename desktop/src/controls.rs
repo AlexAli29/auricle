@@ -1,9 +1,10 @@
 use super::*;
 use auricle_desktop::{
-    device::{NOISE, PARTS},
+    device::{NOISE, headset, parts},
     motion::*,
 };
 use design::*;
+use segments::{Segments, switch_control};
 
 const PROFILES: [&str; 7] = [
     "Music", "Cinema", "Gaming", "Calls", "Focus", "Workout", "Custom",
@@ -15,7 +16,8 @@ impl Shell {
         args: Vec<&'static str>,
         cx: &mut Context<Self>,
     ) {
-        if self.opts.sim {
+        #[cfg(feature = "simulator")]
+        if self.opts.simulated() {
             self.notice = self
                 .tr(
                     "System commands are disabled in SIM",
@@ -66,20 +68,17 @@ impl Shell {
         p: Palette,
         cx: &Context<Self>,
     ) -> Div {
-        let progress = self.motion.value(k, v as u8 as f32, CONTROL);
         p.item(
             label,
-            row()
-                .id(k)
-                .cursor_pointer()
-                .child(toggle(progress, p))
-                .on_click(cx.listener(move |s, _, _, cx| {
+            switch_control(&mut self.motion, k, v, true, p, cx).on_click(cx.listener(
+                move |s, _, _, cx| {
                     if device {
                         s.invoke("set_device_setting", json!({"key":k,"enabled":!v}), cx)
                     } else {
                         s.invoke("set_settings", json!({k:!v}), cx)
                     }
-                })),
+                },
+            )),
         )
     }
     fn stepper(
@@ -125,7 +124,7 @@ impl Shell {
             .when(n < max, |el| el.child(change(step)))
     }
     pub fn level(
-        &self,
+        &mut self,
         k: &'static str,
         label: &'static str,
         n: i64,
@@ -157,20 +156,25 @@ impl Shell {
             _ => return p.item(label, self.stepper(k, n, (0, 100, 5), p, cx)),
         };
         let start = i64::from(k == "swipe_interval");
-        let next = start + (n - start + 1) % 3;
-        let title = titles[(n - start).clamp(0, 2) as usize];
-        p.item(
-            label,
-            Self::action(
-                k,
-                format!("{title}  ›"),
-                false,
+        let mut options = Segments::new(k);
+        for (i, title) in titles.into_iter().enumerate() {
+            let value = start + i as i64;
+            options.action(
+                title,
+                n == value,
                 "set_device_level",
-                json!({"key":k,"value":next}),
-                p,
+                json!({"key":k,"value":value}),
                 cx,
-            ),
-        )
+            );
+        }
+        row()
+            .w_full()
+            .flex_wrap()
+            .justify_between()
+            .py(px(6.))
+            .gap(px(6.))
+            .child(label)
+            .child(options.render(&mut self.motion, p, cx))
     }
     fn preference(
         &mut self,
@@ -180,14 +184,10 @@ impl Shell {
         cx: &Context<Self>,
     ) -> Div {
         let v = self.prefs[k] == true;
-        let progress = self.motion.value(k, v as u8 as f32, CONTROL);
         p.item(
             label,
-            row()
-                .id(k)
-                .cursor_pointer()
-                .child(toggle(progress, p))
-                .on_click(cx.listener(move |s, _, win, cx| {
+            switch_control(&mut self.motion, k, v, true, p, cx).on_click(cx.listener(
+                move |s, _, win, cx| {
                     s.prefs[k] = json!(!v);
                     s.save(Job::Preferences(s.prefs.clone()));
                     if k == "solid" {
@@ -198,17 +198,18 @@ impl Shell {
                         })
                     }
                     cx.notify()
-                })),
+                },
+            )),
         )
     }
     fn choices(
-        &self,
+        &mut self,
         key: &'static str,
         options: &[(&'static str, &'static str)],
         p: Palette,
         cx: &Context<Self>,
     ) -> Div {
-        let mut group = row().gap(px(5.)).flex_wrap();
+        let mut group = Segments::new(key);
         for &(value, title) in options {
             let active = if key == "lang" {
                 self.ru() == (value == "ru")
@@ -219,15 +220,17 @@ impl Shell {
                     "system"
                 }) == value
             };
-            group = group.child(button(format!("{key}-{value}"), title, p, active).on_click(
+            group.choice(
+                title,
+                active,
                 cx.listener(move |s, _, _, cx| {
                     s.prefs[key] = json!(value);
                     s.save(Job::Preferences(s.prefs.clone()));
                     cx.notify()
                 }),
-            ))
+            );
         }
-        group
+        group.render(&mut self.motion, p, cx)
     }
     pub fn finish_edit(&mut self, cx: &mut Context<Self>) {
         if let Some(value) = self.edit.take() {
@@ -336,24 +339,20 @@ impl Shell {
                 )),
         );
         if self.prefs["hud"] == true {
-            let mut outputs = row().gap(px(5.)).flex_wrap();
+            let mut outputs = Segments::new("displays");
             let list = cx.displays();
             for (i, out) in list.iter().enumerate() {
                 if let Ok(id) = out.uuid() {
                     let id = id.to_string();
-                    outputs = outputs.child(
-                        button(
-                            format!("output-{i}"),
-                            format!("{}", i + 1),
-                            p,
-                            self.prefs["display"] == id,
-                        )
-                        .on_click(cx.listener(move |s, _, _, cx| {
+                    outputs.choice(
+                        format!("{}", i + 1),
+                        self.prefs["display"] == id,
+                        cx.listener(move |s, _, _, cx| {
                             s.prefs["display"] = json!(id);
                             s.save(Job::Preferences(s.prefs.clone()));
                             cx.notify()
-                        })),
-                    )
+                        }),
+                    );
                 }
             }
             let options = [
@@ -368,7 +367,10 @@ impl Shell {
                         self.choices("position", &options, p, cx),
                     ))
                     .when(list.len() > 1, |el| {
-                        el.child(p.item(self.tr("Display", "Монитор"), outputs))
+                        el.child(p.item(
+                            self.tr("Display", "Монитор"),
+                            outputs.render(&mut self.motion, p, cx),
+                        ))
                     })
                     .child(p.description(self.tr(
                         "Wayland may override placement and focus.",
@@ -419,8 +421,16 @@ impl Shell {
                     "Одно нажатие для отключения микрофона",
                 ),
             ] {
+                if headset(&d) && matches!(k, "one_bud_anc" | "volume_swipe") {
+                    continue;
+                }
                 if let Some(v @ ("on" | "off")) = d["settings"][k].as_str() {
-                    group = group.child(self.switch(k, self.tr(en, ru), v == "on", true, p, cx))
+                    let title = if headset(&d) && k == "ear_detection" {
+                        self.tr("Automatic head detection", "Автообнаружение головы")
+                    } else {
+                        self.tr(en, ru)
+                    };
+                    group = group.child(self.switch(k, title, v == "on", true, p, cx))
                 }
             }
             for (k, en, ru) in [
@@ -431,6 +441,9 @@ impl Shell {
                 ("hold_duration", "Hold duration", "Длительность удержания"),
                 ("swipe_interval", "Swipe interval", "Интервал свайпа"),
             ] {
+                if headset(&d) && matches!(k, "microphone" | "swipe_interval") {
+                    continue;
+                }
                 if let Some(n) = d["levels"][k].as_i64() {
                     group = group.child(self.level(k, self.tr(en, ru), n, p, cx))
                 }
@@ -448,24 +461,27 @@ impl Shell {
                     }
                     let bit = [1, 4, 8, 2][n];
                     let value = bits ^ bit;
-                    let ctrl = toggle(if bits & bit != 0 { 1. } else { 0. }, p);
-                    group =
-                        group.child(p.item(
-                            self.mode_label(k),
-                            row().id(("cycle", n)).child(ctrl).when(
-                                value.count_ones() >= 2,
-                                |el| {
-                                    el.cursor_pointer()
-                                        .on_click(cx.listener(move |s, _, _, cx| {
-                                            s.invoke(
-                                                "set_device_level",
-                                                json!({"key":"listening_modes","value":value}),
-                                                cx,
-                                            )
-                                        }))
-                                },
-                            ),
-                        ));
+                    let enabled = value.count_ones() >= 2;
+                    let ctrl = switch_control(
+                        &mut self.motion,
+                        &format!("cycle-{k}"),
+                        bits & bit != 0,
+                        enabled,
+                        p,
+                        cx,
+                    );
+                    group = group.child(p.item(
+                        self.mode_label(k),
+                        ctrl.when(enabled, |el| {
+                            el.on_click(cx.listener(move |s, _, _, cx| {
+                                s.invoke(
+                                    "set_device_level",
+                                    json!({"key":"listening_modes","value":value}),
+                                    cx,
+                                )
+                            }))
+                        }),
+                    ));
                 }
             }
             page = page.child(p.heading("AirPods")).child(group)
@@ -473,18 +489,20 @@ impl Shell {
         if self.settings.is_object() {
             let mut group = p.group();
             if d["connected"] == true {
-                let audio = row().gap(px(4.)).children(["a2dp", "hfp"].map(|k| {
-                    Self::action(
-                        k,
+                let mut audio = Segments::new("audio-profile");
+                for k in ["a2dp", "hfp"] {
+                    audio.action(
                         k.to_uppercase(),
                         d["audio_profile"] == k,
                         "set_audio_profile",
                         json!({"profile":k}),
-                        p,
                         cx,
-                    )
-                }));
-                group = group.child(p.item(self.tr("Audio profile", "Аудиопрофиль"), audio));
+                    );
+                }
+                group = group.child(p.item(
+                    self.tr("Audio profile", "Аудиопрофиль"),
+                    audio.render(&mut self.motion, p, cx),
+                ));
                 group = group.child(p.item(
                     self.tr("Codec and balance", "Кодек и баланс"),
                     Self::action(
@@ -498,24 +516,23 @@ impl Shell {
                     ),
                 ));
                 if let Some(codecs) = self.audio["codecs"].as_array() {
-                    let mut line = row().flex_wrap().gap(px(5.)).py(px(5.));
+                    let mut choices = Segments::new("codec");
                     for codec in codecs.iter().filter_map(Value::as_str) {
-                        line = line.child(Self::action(
-                            format!("codec-{codec}"),
+                        choices.action(
                             codec.to_owned(),
                             self.audio["codec"] == codec,
                             "set_audio_codec",
                             json!({"codec":codec}),
-                            p,
                             cx,
-                        ));
+                        );
                     }
                     if codecs.is_empty() && self.audio["balance"].is_null() {
-                        line = line.child(p.description(
+                        group = group.child(p.description(
                             self.tr("No stereo output available", "Стереовыход недоступен"),
                         ))
+                    } else if !codecs.is_empty() {
+                        group = group.child(choices.render(&mut self.motion, p, cx).my(px(5.)));
                     }
-                    group = group.child(line);
                 }
                 if let Some(balance) = self.audio["balance"].as_i64() {
                     group = group.child(p.item(
@@ -558,6 +575,9 @@ impl Shell {
                     "Значок в трее · перезапуск службы",
                 ),
             ] {
+                if headset(&d) && k == "pause_on_single_ear" {
+                    continue;
+                }
                 if let Some(v) = self.settings[k].as_bool() {
                     group = group.child(self.switch(k, self.tr(en, ru), v, false, p, cx))
                 }
@@ -582,7 +602,7 @@ impl Shell {
         page
     }
     pub fn load_battery(&mut self, cx: &mut Context<Self>) {
-        if self.opts.sim || self.prefs["battery_history"] != true {
+        if self.opts.simulated() || self.prefs["battery_history"] != true {
             return;
         }
         cx.spawn(async move |this, cx| {
@@ -642,8 +662,12 @@ impl Shell {
         {
             let h = &self.battery[a];
             let mut data = p.group().gap(px(7.));
-            for (part, label) in PARTS.into_iter().zip([
-                self.tr("Left", "Левый"),
+            for (&part, label) in parts(d).iter().zip([
+                if headset(d) {
+                    self.tr("Headphones", "Наушники")
+                } else {
+                    self.tr("Left", "Левый")
+                },
                 self.tr("Right", "Правый"),
                 self.tr("Case", "Кейс"),
             ]) {
@@ -709,7 +733,7 @@ impl Shell {
             }
             page = page.child(list)
         }
-        if self.opts.sim || self.sender.is_some() {
+        if self.opts.simulated() || self.sender.is_some() {
             let mut actions = row().gap(px(8.)).child(Self::action(
                 "refresh",
                 self.tr("Refresh", "Обновить"),
@@ -759,7 +783,7 @@ impl Shell {
                 "Создайте пару с AirPods для настройки профилей.",
             )));
         };
-        let mut tabs = row().flex_wrap().gap(px(6.));
+        let mut tabs = Segments::new("profiles");
         for (i, &k) in PROFILES.iter().enumerate() {
             let title = if self.ru() {
                 [
@@ -774,13 +798,15 @@ impl Shell {
             } else {
                 k
             };
-            tabs = tabs.child(button(k, title, p, self.profile == i).on_click(cx.listener(
-                move |s, _, _, cx| {
+            tabs.choice(
+                title,
+                self.profile == i,
+                cx.listener(move |s, _, _, cx| {
                     s.profile = i;
                     s.edit = None;
                     cx.notify()
-                },
-            )))
+                }),
+            );
         }
         let config = &self.prefs["profiles"][a][PROFILES[self.profile]];
         let noise = config["noise"].as_str().unwrap_or("").to_owned();
@@ -798,7 +824,7 @@ impl Shell {
             if key == "noise" && self.device()["capabilities"]["noise_control"] != true {
                 continue;
             }
-            let mut row = row().flex_wrap().gap(px(6.)).py(px(8.));
+            let mut row = Segments::new(key);
             for k in values {
                 if k == "adaptive" && self.device()["capabilities"]["adaptive_mode"] != true
                     || k == "off" && self.device()["settings"]["allow_off"] == "off"
@@ -810,14 +836,16 @@ impl Shell {
                 } else {
                     self.mode_label(k).into()
                 };
-                row = row.child(button(format!("{key}-{k}"), label, p, k == curr).on_click(
+                row.choice(
+                    label,
+                    k == curr,
                     cx.listener(move |s, _, _, cx| {
                         s.profile_set(key, json!(k));
                         cx.notify()
                     }),
-                ))
+                );
             }
-            group = group.child(row);
+            group = group.child(row.render(&mut self.motion, p, cx).my(px(6.)));
         }
         group = group
             .child(self.editor(
@@ -826,23 +854,22 @@ impl Shell {
                 p,
                 cx,
             ))
-            .child(
-                p.item(
-                    self.tr(
-                        "Auto-apply · auricle-agent",
-                        "Автоприменение · auricle-agent",
-                    ),
-                    row()
-                        .id("auto")
-                        .cursor_pointer()
-                        .child(toggle(if auto { 1. } else { 0. }, p))
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            s.profile_set("auto", json!(!auto));
-                            cx.notify()
-                        })),
+            .child(p.item(
+                self.tr(
+                    "Auto-apply · auricle-agent",
+                    "Автоприменение · auricle-agent",
                 ),
-            );
-        page=page.child(tabs).child(group).child(p.description(self.tr("Choose an app by executable name, e.g. vlc. Music, Cinema, Gaming and Calls also match stream roles when empty.","Укажите имя процесса, например vlc. Без имени музыка, кино, игры и звонки определяются по роли аудиопотока.")));
+                switch_control(&mut self.motion, "profile-auto", auto, true, p, cx).on_click(
+                    cx.listener(move |s, _, _, cx| {
+                        s.profile_set("auto", json!(!auto));
+                        cx.notify()
+                    }),
+                ),
+            ));
+        page = page.child(tabs.render(&mut self.motion,p,cx)).child(group).child(p.description(self.tr(
+            "Choose an app by executable name, e.g. vlc. Music, Cinema, Gaming and Calls also match stream roles when empty.",
+            "Укажите имя процесса, например vlc. Без имени музыка, кино, игры и звонки определяются по роли аудиопотока.",
+        )));
         if (!noise.is_empty() || !profile.is_empty()) && self.device()["connected"] == true {
             page = page.child(
                 button("apply", self.tr("Apply now", "Применить"), p, true).on_click(cx.listener(
@@ -874,20 +901,19 @@ impl Shell {
             self.tr("Fixed", "Фикс.")
         }
     }
-    pub fn spatial_modes(&self, p: Palette, cx: &Context<Self>) -> Div {
+    pub fn spatial_modes(&mut self, p: Palette, cx: &Context<Self>) -> Div {
         let s = &self.state["spatial"];
-        let mut choices = row().flex_wrap().gap(px(5.)).py(px(6.));
+        let mut choices = Segments::new("spatial-modes");
         if s.get("mode").is_none() {
             let on = s["enabled"] == true;
-            return choices.child(Self::action(
-                "legacy",
+            return p.item(
                 self.tr("Spatial Audio", "Пространственный звук"),
-                on,
-                "set_spatial_audio",
-                json!({"enabled":!on}),
-                p,
-                cx,
-            ));
+                switch_control(&mut self.motion, "spatial-legacy", on, true, p, cx).on_click(
+                    cx.listener(move |s, _, _, cx| {
+                        s.invoke("set_spatial_audio", json!({"enabled":!on}), cx)
+                    }),
+                ),
+            );
         }
         for (k, en, ru) in [
             ("off", "Off", "Выкл."),
@@ -900,17 +926,15 @@ impl Shell {
             {
                 continue;
             }
-            choices = choices.child(Self::action(
-                format!("spatial-{k}"),
+            choices.action(
                 self.tr(en, ru),
                 s["mode"] == k,
                 "set_spatial_audio",
                 json!({"enabled":k!="off","mode":k}),
-                p,
                 cx,
-            ));
+            );
         }
-        choices
+        choices.render(&mut self.motion, p, cx).my(px(5.))
     }
     pub fn spatial(&mut self, p: Palette, cx: &Context<Self>) -> Div {
         let s = &self.state["spatial"];
@@ -936,8 +960,8 @@ impl Shell {
             }
         }
         let owner = s["address"].is_string() && s["address"] == self.device()["address"];
-        let tracked = s["mode"] == "tracked" && (owner || self.opts.sim);
-        let simulated = tracked && self.opts.sim && self.opts.replay.is_none();
+        let tracked = s["mode"] == "tracked" && (owner || self.opts.simulated());
+        let simulated = tracked && self.opts.simulated() && !self.opts.replaying();
         let fresh = tracked
             && self
                 .pose_time
@@ -969,6 +993,7 @@ impl Shell {
         page = page
             .child(field(-yaw, pitch, roll, p, channels))
             .child(self.spatial_modes(p, cx));
+        let s = &self.state["spatial"];
         if tracked {
             let status = if fresh || simulated {
                 format!("Yaw {yaw:.0}°    Pitch {pitch:.0}°    Roll {roll:.0}°")
@@ -980,7 +1005,7 @@ impl Shell {
                 .into()
             };
             page = page.child(p.description(status));
-            if !self.opts.sim && s["active"] == true {
+            if !self.opts.simulated() && s["active"] == true {
                 let mut steps = row().gap(px(6.)).flex_wrap().py(px(7.));
                 for (k, en, ru) in [
                     ("start", "1 · Face screen", "1 · Прямо"),
@@ -1005,38 +1030,32 @@ impl Shell {
                 self.tr("Intensity", "Интенсивность"),
                 self.stepper("intensity", n, (0, 100, 10), p, cx),
             ));
-            group = group.child(
-                p.item(
-                    self.tr("Input", "Вход"),
-                    row()
-                        .gap(px(4.))
-                        .children(["stereo", "5.1", "7.1"].map(|k| {
-                            Self::action(
-                                k,
-                                k,
-                                s["layout"] == k,
-                                "set_spatial_audio",
-                                json!({"layout":k}),
-                                p,
-                                cx,
-                            )
-                        })),
-                ),
-            );
+            let mut layouts = Segments::new("spatial-layout");
+            for k in ["stereo", "5.1", "7.1"] {
+                layouts.action(
+                    k,
+                    s["layout"] == k,
+                    "set_spatial_audio",
+                    json!({"layout":k}),
+                    cx,
+                );
+            }
+            group = group.child(p.item(
+                self.tr("Input", "Вход"),
+                layouts.render(&mut self.motion, p, cx),
+            ));
             if let Some(profiles) = s["profiles"].as_array() {
-                let mut choices = row().gap(px(4.)).flex_wrap();
+                let mut choices = Segments::new("hrtf");
                 for name in profiles.iter().filter_map(Value::as_str) {
-                    choices = choices.child(Self::action(
-                        format!("hrtf-{name}"),
+                    choices.action(
                         name.to_owned(),
                         s["hrtf"] == name,
                         "set_spatial_audio",
                         json!({"hrtf":name}),
-                        p,
                         cx,
-                    ));
+                    );
                 }
-                group = group.child(p.item("HRTF", choices));
+                group = group.child(p.item("HRTF", choices.render(&mut self.motion, p, cx)));
             }
             if let Some(bands) = s["eq"].as_array().filter(|b| b.len() == 3) {
                 group = group.child(p.description(self.tr(
@@ -1084,7 +1103,7 @@ impl Shell {
             }
             page = page.child(group);
         }
-        if s["active"] == true && !self.opts.sim {
+        if s["active"] == true && !self.opts.simulated() {
             page = page.child(p.description(self.tr(
                 "Select Auricle Spatial Audio as your app’s output.",
                 "Выберите выход Auricle Spatial Audio в вашем проигрывателе.",
@@ -1226,7 +1245,7 @@ impl Shell {
         } else if capable
             && !running
             && self.device()["heart_rate_service"].is_null()
-            && !self.opts.sim
+            && !self.opts.simulated()
         {
             page = page.child(p.description(self.tr(
                 "No heart rate sensor was reported on this connection.",
@@ -1275,7 +1294,7 @@ impl Shell {
             }
             page = page.child(group);
             let mut footer = row().gap(px(10.));
-            if !self.opts.sim {
+            if !self.opts.simulated() {
                 footer = footer.child(
                     button("export", "CSV", p, false)
                         .on_click(cx.listener(|s, _, _, _| s.save(Job::Export))),
@@ -1289,7 +1308,7 @@ impl Shell {
             footer = footer.child(button("delete", title, p, false).on_click(cx.listener(
                 |s, _, _, cx| {
                     if s.confirm {
-                        if s.opts.sim {
+                        if s.opts.simulated() {
                             s.saved = json!({})
                         } else {
                             s.save(Job::Delete)
@@ -1306,6 +1325,7 @@ impl Shell {
             "Только для фитнеса. Данные остаются на этом компьютере.",
         )))
     }
+    #[cfg(feature = "simulator")]
     fn sim_label(&self, key: &'static str) -> &'static str {
         match key {
             "left" => self.tr("Left", "Левый"),
@@ -1336,13 +1356,41 @@ impl Shell {
             _ => key,
         }
     }
+    #[cfg(feature = "simulator")]
     pub fn simulation(&mut self, p: Palette, cx: &Context<Self>) -> Div {
         let mut page = col().gap(px(10.)).items_center();
         let d = self.device().clone();
         if d.is_null() || self.opts.replay.is_some() {
             return page.child(p.description("SIM · Replay"));
         }
+        let mut models = Segments::new("sim-model");
+        for model in auricle_desktop::device::catalog() {
+            let id = model["id"].as_str().expect("catalogue ID");
+            let label = model["name"]
+                .as_str()
+                .expect("catalogue name")
+                .trim_start_matches("AirPods ")
+                .replace(" (Wireless Charging Case)", " Qi")
+                .replace(" (Lightning)", " Lightning")
+                .replace(" (USB-C)", " USB-C");
+            models.choice(
+                label,
+                d["model_id"] == id,
+                cx.listener(move |s, _, _, cx| {
+                    if s.device()["model_id"] == id {
+                        return;
+                    }
+                    s.end_workout();
+                    s.audio = Value::Null;
+                    s.notice.clear();
+                    simulator::select_model(&mut s.state, id);
+                    cx.notify();
+                }),
+            );
+        }
         page = page
+            .child(models.render(&mut self.motion, p, cx).w_full())
+            .child(p.description(d["model"].as_str().unwrap_or("AirPods").to_owned()))
             .child(self.hero(p, &d, 240.))
             .child(self.battery_row(p, &d, 400.));
         let mut group = p.group();
@@ -1378,62 +1426,63 @@ impl Shell {
                 vec!["playing", "paused", "ringing", "call", "idle"],
             ),
         ] {
+            if headset(&d) && matches!(method, "lid" | "position") {
+                continue;
+            }
             let current = if method == "position" {
                 &d["ear"][key]
             } else {
                 &d[key]
             };
-            let mut line = row().flex_wrap().gap(px(4.)).py(px(4.));
+            let mut line = Segments::new(key);
             for k in values {
-                line = line.child(Self::action(
-                    format!("{key}-{k}"),
+                line.action(
                     self.sim_label(k),
                     current == k,
                     method,
                     json!({"key":key,"value":k}),
-                    p,
                     cx,
-                ))
+                );
             }
-            group = group.child(p.description(self.sim_label(key))).child(line)
+            group = group
+                .child(p.description(self.sim_label(key)))
+                .child(line.render(&mut self.motion, p, cx).my(px(3.)))
         }
-        for k in PARTS {
+        for &k in parts(&d) {
             let b = &d["battery"][k];
-            group = group.child(
-                row()
-                    .flex_wrap()
-                    .gap(px(5.))
-                    .py(px(6.))
-                    .child(self.sim_label(k))
-                    .child(self.stepper(k, b["level"].as_i64().unwrap_or(-1), (0, 100, 5), p, cx))
-                    .child(Self::action(
-                        format!("{k}-charging"),
-                        self.tr("Charge", "Зарядка"),
-                        b["charging"] == true,
-                        "charge",
-                        json!({"key":k,"field":"charging","value":b["charging"]!=true}),
-                        p,
-                        cx,
-                    ))
-                    .child(Self::action(
-                        format!("{k}-live"),
-                        self.tr("Live", "Свежие"),
-                        b["present"] == true,
-                        "charge",
-                        json!({"key":k,"field":"present","value":b["present"]!=true}),
-                        p,
-                        cx,
-                    ))
-                    .child(Self::action(
-                        format!("{k}-unknown"),
-                        "?",
-                        b["level"] == -1,
-                        "charge",
-                        json!({"key":k,"field":"level","value":-1}),
-                        p,
-                        cx,
-                    )),
-            )
+            let mut line = row()
+                .flex_wrap()
+                .gap(px(8.))
+                .py(px(6.))
+                .child(if headset(&d) {
+                    self.tr("Headphones", "Наушники")
+                } else {
+                    self.sim_label(k)
+                })
+                .child(self.stepper(k, b["level"].as_i64().unwrap_or(-1), (0, 100, 5), p, cx));
+            for (field, label) in [
+                ("charging", self.tr("Charge", "Зарядка")),
+                ("present", self.tr("Live", "Свежие")),
+            ] {
+                let on = b[field] == true;
+                line = line.child(
+                    row().gap(px(5.)).child(p.description(label)).child(
+                        switch_control(&mut self.motion, &format!("{k}-{field}"), on, true, p, cx)
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                s.invoke("charge", json!({"key":k,"field":field,"value":!on}), cx)
+                            })),
+                    ),
+                );
+            }
+            group = group.child(line.child(Self::action(
+                format!("{k}-unknown"),
+                "?",
+                b["level"] == -1,
+                "charge",
+                json!({"key":k,"field":"level","value":-1}),
+                p,
+                cx,
+            )));
         }
         page.child(group).child(
             button(

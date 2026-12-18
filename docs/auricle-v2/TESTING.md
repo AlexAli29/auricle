@@ -4,8 +4,8 @@
 make test
 make check-desktop
 python3 -m compileall -q ui/auricle_ui scripts
-make desktop
-python3 scripts/verify-desktop.py --video
+make desktop desktop-sim
+python3 scripts/verify-desktop.py --video --models
 ~~~
 
 Стенд использует sway, Wayland, GLES2, Vulkan, grim, ImageMagick 7, wtype и FFmpeg с libx264. Сценарий создаёт приватный headless-композитор. Снимки разрешены только при одном выходе HEADLESS-1 на его собственном сокете. На тестовой машине использованы переменные процесса `WLR_RENDER_DRM_DEVICE=/dev/dri/renderD129` и `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/intel_icd.json`. Номера render-узлов зависят от машины. Pixman с этим драйвером вернул ERROR_SURFACE_LOST_KHR. Для воспроизведения нужен GLES2.
@@ -14,7 +14,9 @@ python3 scripts/verify-desktop.py --video
 
 ## Симуляция и повторы
 
-`auricle-desktop --sim` запускает локальную модель. Ctrl+1…7 переключают вкладки. Упрощённый HUD открывает `--sim --hud`, компактную панель — `--sim --quick`. В командной строке доступны `--page pods|spatial|heart|profiles|tune|check|sim`, `--theme light|dark|system`, `--lang ru|en`. `--sim --page heart` автоматически включает обозначенный демонстрационный ряд. В обычном режиме тренировка требует отдельного нажатия. `--demo` повторяет восемь фаз открытия, подъёма, ношения и укладки. Режим Tracked в симуляторе меняет угол головы без звукового вывода.
+Для разработки выполните `make desktop-sim`. Все команды в этом разделе относятся к `desktop/target/simulation/auricle-desktop`. Обычный `make desktop` собирает клиент в `desktop/target/release/` с шестью разделами и подключением к демону. Опции `--sim`, `--model`, `--demo` и `--replay` в него не входят.
+
+`desktop/target/simulation/auricle-desktop --sim` запускает локальную модель. Ctrl+1…7 переключают вкладки. В разделе «Симулятор» можно выбрать любую из 14 версий AirPods. Для запуска с конкретной моделью используйте, например, `auricle-desktop --sim --model max-2` или `auricle-desktop --demo --model airpods-4-anc`. Полный список показывает `--help`. Опция `--models` в скрипте проверки сохраняет отдельный снимок каждой версии и проверяет наличие и различие силуэтов семейств. Из этих кадров собирается [галерея](media/models.png). Сочетание `--models --baseline docs/auricle-v2/media` дополнительно сравнивает область модели размером 410 × 246 в каждой из шести ячеек отдельно. Упрощённый HUD открывает `--sim --hud`, компактную панель — `--sim --quick`. В командной строке доступны `--page pods|spatial|heart|profiles|tune|check|sim`, `--theme light|dark|system`, `--lang ru|en`. `--sim --page heart` автоматически включает обозначенный демонстрационный ряд для Pro 3. В обычном режиме тренировка требует отдельного нажатия. `--demo` повторяет восемь фаз открытия, подъёма, ношения и укладки. В режиме `--demo` видны шесть рабочих вкладок. Панель выбора моделей открывает только `--sim`. Публичные ролики записаны из релизной сборки с примером данных в изолированной сессии. Режим Tracked в симуляторе меняет угол головы без звукового вывода.
 
 `auricle-desktop --record` выводит JSONL в stdout. В нём есть адрес устройства, имя, служебные метаданные и при наличии head сырые данные движения. Храните приватно. Пульс и ответы команд исключены. `--replay FILE` использует интервалы в миллисекундах, ограничивая паузы одной минутой. Повтор не выполняет аппаратных команд. CLI, Waybar и запись несовместимы с флагами симуляции.
 

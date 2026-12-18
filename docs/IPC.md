@@ -73,17 +73,24 @@ means centered. Omission means unavailable.
 
 ## FullState
 
+The optional `model_id` matches an entry in the
+[AirPods catalogue](../internal/airpods/models.json). Older snapshots and
+generic name matches can omit it. For `model_kind: airpods_max`, the single
+headset battery reading is mirrored in the two bud slots for compatibility.
+Display and record it once using `battery.left`. There is no case reading.
+
 Illustrative snapshot with a single paired device. The daemon version
 identifies the service build independently of the desktop version.
 
 ```json
 {
-  "daemon_version": "2.0.0-alpha.1",
+  "daemon_version": "2.0.0",
   "devices": [{
     "address": "AA:BB:CC:DD:EE:FF",
     "name": "Earbuds",
     "model": "AirPods Pro 3",
     "model_kind": "airpods_pro",
+    "model_id": "pro-3",
     "paired": true,
     "connected": true,
     "connecting": false,

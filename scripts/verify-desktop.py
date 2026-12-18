@@ -12,7 +12,7 @@ import time
 
 
 ROOT = Path(__file__).resolve().parent.parent
-BIN = ROOT / "desktop/target/release/auricle-desktop"
+BIN = ROOT / "desktop/target/simulation/auricle-desktop"
 OUT = ROOT / "build/visual"
 
 
@@ -115,6 +115,25 @@ def select_tab(key):
     run("wtype", "-s", "150", "-M", "ctrl", "-s", "40", "-k", key, "-m", "ctrl")
 
 
+def model_gallery(baseline):
+    # Keep a fixed order independent of catalogue order. Compare the product
+    # in each cell so a reversed cup cannot hide in a whole-window average.
+    ids = ("airpods-2", "airpods-3", "airpods-4-anc", "pro-2-usbc", "pro-3", "max-2")
+    path = OUT / "models.png"
+    run("magick", "montage", *(OUT / f"{key}.png" for key in ids),
+        "-crop", "466x340+77+120", "-tile", "3x2", "-geometry", "+2+2",
+        "-background", "#141824", path)
+    if baseline:
+        ref = baseline / path.name
+        for i, key in enumerate(ids):
+            crop = f"410x246+{30 + 470 * (i % 3)}+{84 + 344 * (i // 3)}"
+            delta = float(run("magick", ref, path, "-crop", crop, "+repage",
+                              "-compose", "difference", "-composite",
+                              "-format", "%[fx:mean]", "info:"))
+            if delta > .008:
+                raise AssertionError(f"{key}: product pixel delta {delta:.4f}")
+
+
 def record(name, seconds):
     path = OUT / (name + ".mp4")
     with subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "image2pipe",
@@ -134,6 +153,7 @@ def record(name, seconds):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--video", action="store_true")
+    parser.add_argument("--models", action="store_true", help="capture the full AirPods catalogue")
     parser.add_argument("--baseline", type=Path)
     args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
@@ -179,6 +199,27 @@ def main():
         with app("long", "--replay", replay, "--lang", "ru", "--theme", "light"):
             time.sleep(1.5)
             shot("long", args.baseline)
+        if args.models:
+            sway("output HEADLESS-1 mode 620x850 scale 1")
+            catalogue = json.loads((ROOT / "internal/airpods/models.json").read_text())
+            silhouettes = {}
+            for entry in catalogue:
+                key = entry["id"]
+                with app(key, "--model", key, "--theme", "dark", "--lang", "en"):
+                    time.sleep(1.65)
+                    shot(key, None)
+                    # Check the stage only. Names and capability rows differ too.
+                    path = OUT / (key + ".png")
+                    mask = run("magick", path, "-crop", "410x246+105+202", "+repage",
+                               "-colorspace", "Gray", "-threshold", "65%", "-depth", "8", "gray:-")
+                    if mask.count(255) < 4000:
+                        raise AssertionError(f"{key}: missing product")
+                    art = entry["art"]
+                    if art not in silhouettes and mask in silhouettes.values():
+                        raise AssertionError(f"{key}: reused a different family's silhouette")
+                    silhouettes[art] = mask
+            model_gallery(args.baseline)
+            print(f"{len(catalogue)} models, {len(silhouettes)} distinct shapes", flush=True)
         if args.video:
             sway("output HEADLESS-1 mode 620x850 scale 1")
             with app("motion", "--demo", "--theme", "dark", "--lang", "ru"):

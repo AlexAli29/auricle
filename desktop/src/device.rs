@@ -3,6 +3,61 @@ use serde_json::{Value, json};
 pub const PARTS: [&str; 3] = ["left", "right", "case"];
 pub const NOISE: [&str; 4] = ["off", "transparency", "adaptive", "anc"];
 
+pub fn catalog() -> &'static [Value] {
+    static CATALOG: std::sync::OnceLock<Vec<Value>> = std::sync::OnceLock::new();
+    CATALOG.get_or_init(|| {
+        serde_json::from_str(include_str!("../../internal/airpods/models.json"))
+            .expect("invalid embedded AirPods catalogue")
+    })
+}
+
+pub fn model(id: &str) -> Option<&'static Value> {
+    catalog().iter().find(|m| m["id"] == id)
+}
+
+/// Prefer stable identifiers over display names. Older snapshots have only
+/// model_kind, a product name and sometimes a hardware number.
+pub fn artwork(d: &Value) -> &'static str {
+    let entry = d["model_id"]
+        .as_str()
+        .and_then(model)
+        .or_else(|| {
+            d["model_number"].as_str().and_then(|number| {
+                catalog().iter().find(|m| {
+                    m["numbers"]
+                        .as_array()
+                        .is_some_and(|a| a.iter().any(|n| n == number))
+                })
+            })
+        })
+        .or_else(|| catalog().iter().find(|m| m["name"] == d["model"]));
+    if let Some(art) = entry.and_then(|m| m["art"].as_str()) {
+        return art;
+    }
+    let name = d["model"].as_str().unwrap_or_default();
+    if d["model_kind"] == "airpods_max" || name.starts_with("AirPods Max") {
+        "max"
+    } else if d["model_kind"] == "airpods_pro" || name.starts_with("AirPods Pro") {
+        "pro"
+    } else if name.contains("3rd generation") {
+        "open3"
+    } else if name.contains("1st generation") || name.contains("2nd generation") {
+        "classic"
+    } else if d["model_kind"] == "airpods" || name.starts_with("AirPods") {
+        "open"
+    } else {
+        "pro3"
+    }
+}
+
+pub fn headset(d: &Value) -> bool {
+    artwork(d) == "max"
+}
+
+pub fn parts(d: &Value) -> &'static [&'static str] {
+    if headset(d) { &PARTS[..1] } else { &PARTS }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Position {
     Unknown,
@@ -86,9 +141,14 @@ pub fn waybar(state: &Value) -> Value {
         return json!({"text":"","class":"disconnected"});
     };
     let b = batteries(d, true);
+    let labels = if headset(d) {
+        &["Max"][..]
+    } else {
+        &["L", "R", "C"][..]
+    };
     let text = b
         .iter()
-        .zip(["L", "R", "C"])
+        .zip(labels)
         .filter_map(|(b, k)| b.level.filter(|_| b.live).map(|n| format!("{k} {n}%")))
         .collect::<Vec<_>>()
         .join("  ");
@@ -109,6 +169,30 @@ mod tests {
             prop_assert_eq!(b[1].level,None);
         }
     }
+    #[test]
+    fn legacy_profiles_and_custom_aliases() {
+        assert_eq!(
+            artwork(&json!({"model":"AirPods (2nd generation)"})),
+            "classic"
+        );
+        assert_eq!(
+            artwork(&json!({"model":"AirPods (3rd generation)"})),
+            "open3"
+        );
+        assert_eq!(
+            artwork(&json!({"model":"AirPods Pro (2nd generation)"})),
+            "pro"
+        );
+        assert_eq!(
+            artwork(&json!({"name":"Max","model_kind":"airpods","model_number":"A3055"})),
+            "open"
+        );
+        assert_eq!(
+            artwork(&json!({"name":"AirPods Pro","model_kind":"airpods_max"})),
+            "max"
+        );
+    }
+
     #[test]
     fn roles_are_not_sides() {
         let mut d = json!({"aap_connected":true,"ear":{"primary":"in_ear","secondary":"in_case"}});

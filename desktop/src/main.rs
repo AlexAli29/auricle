@@ -1,16 +1,19 @@
 mod controls;
 mod design;
+mod glass;
 mod product;
+mod segments;
 mod views;
 
 use anyhow::{Result, bail};
 use async_channel::Sender;
+#[cfg(feature = "simulator")]
+use auricle_desktop::simulator;
 use auricle_desktop::{
     device::{selected, waybar},
     history::{self, Job, Workout, now_ms},
     ipc::{self, Event},
     motion::Motion,
-    simulator,
 };
 use gpui::{prelude::*, *};
 use serde_json::{Value, json};
@@ -18,9 +21,7 @@ use std::{
     borrow::Cow,
     collections::HashMap,
     env,
-    fs::File,
     io::BufReader,
-    path::PathBuf,
     thread,
     time::{Duration, Instant},
 };
@@ -30,6 +31,10 @@ use std::{
 struct Assets;
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        #[cfg(feature = "simulator")]
+        if path == "icons/sim.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!("../dev/sim.svg"))));
+        }
         Ok(Self::get(path).map(|a| a.data))
     }
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
@@ -42,25 +47,70 @@ impl AssetSource for Assets {
 
 #[derive(Default)]
 struct Options {
+    #[cfg(feature = "simulator")]
     sim: bool,
-    replay: Option<PathBuf>,
+    #[cfg(feature = "simulator")]
+    model: Option<String>,
+    #[cfg(feature = "simulator")]
+    replay: Option<std::path::PathBuf>,
     quick: bool,
     hud: bool,
     page: usize,
     device: String,
     theme: Option<String>,
     lang: Option<String>,
+    #[cfg(feature = "simulator")]
     demo: bool,
     bench: bool,
 }
-const PAGES: [&str; 7] = [
-    "pods", "spatial", "heart", "profiles", "tune", "check", "sim",
+const PAGES: &[&str] = &[
+    "pods",
+    "spatial",
+    "heart",
+    "profiles",
+    "tune",
+    "check",
+    #[cfg(feature = "simulator")]
+    "sim",
 ];
+
+impl Options {
+    fn simulated(&self) -> bool {
+        #[cfg(feature = "simulator")]
+        {
+            self.sim
+        }
+        #[cfg(not(feature = "simulator"))]
+        {
+            false
+        }
+    }
+
+    fn replaying(&self) -> bool {
+        #[cfg(feature = "simulator")]
+        {
+            self.replay.is_some()
+        }
+        #[cfg(not(feature = "simulator"))]
+        {
+            false
+        }
+    }
+
+    fn page_count(&self) -> usize {
+        #[cfg(feature = "simulator")]
+        if self.sim && !self.demo && !self.replaying() {
+            return PAGES.len();
+        }
+        6
+    }
+}
 
 fn main() -> Result<()> {
     let mut args = env::args().skip(1);
     let mut opts = Options::default();
-    if env::args().any(|s| matches!(s.as_str(), "--sim" | "--demo" | "--replay"))
+    #[cfg(feature = "simulator")]
+    if env::args().any(|s| matches!(s.as_str(), "--sim" | "--demo" | "--replay" | "--model"))
         && env::args().any(|s| matches!(s.as_str(), "--call" | "--waybar" | "--record"))
     {
         bail!("simulation cannot access the live socket")
@@ -71,11 +121,22 @@ fn main() -> Result<()> {
                 .ok_or_else(|| anyhow::anyhow!("missing value for {arg}"))
         };
         match arg.as_str() {
+            #[cfg(feature = "simulator")]
             "--sim" => opts.sim = true,
+            #[cfg(feature = "simulator")]
+            "--model" => {
+                let id = next()?;
+                if auricle_desktop::device::model(&id).is_none() {
+                    bail!("unknown AirPods model: {id}")
+                }
+                opts.model = Some(id);
+            }
+            #[cfg(feature = "simulator")]
             "--demo" => {
                 opts.sim = true;
                 opts.demo = true
             }
+            #[cfg(feature = "simulator")]
             "--replay" => {
                 opts.sim = true;
                 opts.replay = Some(next()?.into())
@@ -100,6 +161,9 @@ fn main() -> Result<()> {
                     next()?
                 };
                 let params = serde_json::from_str(&args.next().unwrap_or_else(|| "{}".into()))?;
+                if args.next().is_some() {
+                    bail!("unexpected arguments after {arg}")
+                }
                 let result = ipc::call(&ipc::socket(), &method, params)?;
                 println!(
                     "{}",
@@ -112,6 +176,9 @@ fn main() -> Result<()> {
                 return Ok(());
             }
             "--record" => {
+                if args.next().is_some() {
+                    bail!("unexpected arguments after --record")
+                }
                 let mut reader =
                     BufReader::new(std::os::unix::net::UnixStream::connect(ipc::socket())?);
                 loop {
@@ -126,22 +193,40 @@ fn main() -> Result<()> {
             }
             "-h" | "--help" => {
                 println!(
-                    "auricle-desktop [--quick | --hud] [--device ADDRESS] [--sim | --demo | --replay FILE]\n  [--theme system|dark|light] [--lang en|ru] [--page {}] [--bench]\n  --call METHOD [JSON] | --waybar | --record",
+                    "auricle-desktop [--quick | --hud] [--device ADDRESS]\n  [--theme system|dark|light] [--lang en|ru] [--page {}] [--bench]\n  --call METHOD [JSON] | --waybar | --record",
                     PAGES.join("|")
+                );
+                #[cfg(feature = "simulator")]
+                println!(
+                    "  (--sim | --demo) [--model ID] | --replay FILE\n  Simulator models: {}",
+                    auricle_desktop::device::catalog()
+                        .iter()
+                        .filter_map(|m| m["id"].as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 );
                 return Ok(());
             }
             _ => bail!("unknown argument {arg}"),
         }
     }
-    if opts.page == 6 && !opts.sim {
+    #[cfg(feature = "simulator")]
+    if opts.model.is_some() && (!opts.sim || opts.replay.is_some()) {
+        bail!("--model requires --sim or --demo and cannot be used with replay")
+    }
+    #[cfg(feature = "simulator")]
+    if opts.demo && opts.replaying() {
+        bail!("--demo cannot replay a recording")
+    }
+    #[cfg(feature = "simulator")]
+    if opts.page >= opts.page_count() {
         bail!("use --sim for simulator controls")
     }
     if opts.quick && opts.hud {
         bail!("select a single window mode")
     }
     let launched = Instant::now();
-    let mut prefs = if opts.sim {
+    let mut prefs = if opts.simulated() {
         json!({})
     } else {
         history::read(&history::directory().join("preferences.json"))?
@@ -246,21 +331,32 @@ fn main() -> Result<()> {
         let hud = opts.hud;
         cx.open_window(options, move |win, cx| {
             cx.new(|cx| {
-                win.set_window_title(if opts.sim {
+                let title = "Auricle";
+                #[cfg(feature = "simulator")]
+                let title = if opts.demo {
+                    "Auricle · Demo"
+                } else if opts.sim {
                     "Auricle · Simulator"
                 } else {
-                    "Auricle"
-                });
+                    title
+                };
+                win.set_window_title(title);
                 let focus = cx.focus_handle();
                 if !hud {
                     focus.focus(win)
                 }
                 cx.observe_window_appearance(win, |_: &mut Shell, _, cx| cx.notify())
                     .detach();
-                let (state, settings) = if opts.sim {
-                    simulator::initial()
+                let (state, settings) = (Value::Null, Value::Null);
+                #[cfg(feature = "simulator")]
+                let (state, settings) = if opts.sim && !opts.replaying() {
+                    let (mut state, settings) = simulator::initial();
+                    if let Some(id) = &opts.model {
+                        simulator::select_model(&mut state, id);
+                    }
+                    (state, settings)
                 } else {
-                    (Value::Null, Value::Null)
+                    (state, settings)
                 };
                 let mut app = Shell {
                     prefs,
@@ -285,12 +381,12 @@ fn main() -> Result<()> {
                     confirm: false,
                     edit: None,
                     profile: 0,
-                    hover: None,
-                    pressed: false,
                     frames: vec![],
                     last_render: None,
                     closing: false,
-                    angle: 155.,
+                    light: 0.35,
+                    drag: None,
+                    #[cfg(feature = "simulator")]
                     tick: 0,
                     beat_phase: 0.,
                     beat_at: None,
@@ -350,13 +446,13 @@ struct Shell {
     jobs: Sender<Job>,
     edit: Option<String>,
     profile: usize,
-    hover: Option<usize>,
-    pressed: bool,
-    angle: f32,
+    light: f32,
+    drag: Option<segments::Drag>,
     launched: Instant,
     frames: Vec<f32>,
     last_render: Option<Instant>,
     closing: bool,
+    #[cfg(feature = "simulator")]
     tick: usize,
     beat_phase: f32,
     beat_at: Option<Instant>,
@@ -381,7 +477,7 @@ impl Shell {
         selected(&self.state, &self.opts.device).unwrap_or(&Value::Null)
     }
     fn save(&mut self, job: Job) {
-        if !self.opts.sim && self.jobs.try_send(job).is_err() {
+        if !self.opts.simulated() && self.jobs.try_send(job).is_err() {
             self.notice = self
                 .tr("Storage unavailable", "Хранилище недоступно")
                 .into()
@@ -389,7 +485,7 @@ impl Shell {
     }
     fn end_workout(&mut self) {
         if let Some(session) = self.workout.finish(now_ms()) {
-            if self.opts.sim {
+            if self.opts.simulated() {
                 self.saved[session["start"].to_string()] = session.clone();
                 history::summaries(&mut self.saved);
             } else {
@@ -413,39 +509,9 @@ impl Shell {
             })
             .detach();
         }
-        let events = if let Some(path) = &self.opts.replay {
-            let (tx, rx) = async_channel::bounded(32);
-            let path = path.clone();
-            self.state = Value::Null;
-            self.settings = Value::Null;
-            thread::spawn(move || {
-                let run = || -> Result<()> {
-                    let mut r = BufReader::new(File::open(path)?);
-                    let mut last = 0;
-                    use std::io::BufRead;
-                    while !r.fill_buf()?.is_empty() {
-                        let line = ipc::frame(&mut r)?;
-                        let now = line["time"].as_u64().unwrap_or(last + 300);
-                        if last != 0 {
-                            thread::sleep(Duration::from_millis(
-                                now.saturating_sub(last).min(60000),
-                            ))
-                        }
-                        last = now;
-                        tx.send_blocking(Event::Frame(line.get("frame").cloned().unwrap_or(line)))?;
-                    }
-                    Ok(())
-                };
-                if let Err(e) = run() {
-                    let _ = tx.send_blocking(Event::Offline(e.to_string()));
-                }
-            });
-            Some(rx)
-        } else if !self.opts.sim {
-            Some(ipc::subscribe(ipc::socket()))
-        } else {
-            None
-        };
+        let events = (!self.opts.simulated()).then(|| ipc::subscribe(ipc::socket()));
+        #[cfg(feature = "simulator")]
+        let events = events.or_else(|| self.opts.replay.clone().map(simulator::replay));
         if let Some(rx) = events {
             cx.spawn(async move |this, cx| {
                 while let Ok(msg) = rx.recv().await {
@@ -455,11 +521,13 @@ impl Shell {
                 }
             })
             .detach();
-        } else {
+        }
+        #[cfg(feature = "simulator")]
+        if self.opts.sim && !self.opts.replaying() {
             if self.opts.page == 5 {
                 self.invoke("get_diagnostics", json!({}), cx)
             }
-            if self.opts.page == 2 {
+            if self.opts.page == 2 && self.device()["capabilities"]["heart_rate"] == true {
                 self.invoke("set_heart_rate", json!({"enabled":true}), cx)
             }
             if self.opts.demo {
@@ -468,6 +536,9 @@ impl Shell {
                         if this
                             .update(cx, |s, cx| {
                                 let d = &mut s.state["devices"][0];
+                                if auricle_desktop::device::headset(d) {
+                                    return;
+                                }
                                 let i = step % 8;
                                 d["lid"] = json!(if i == 0 { "closed" } else { "open" });
                                 d["ear"]["left"] = json!(match i {
@@ -516,7 +587,7 @@ impl Shell {
                 self.audio = Value::Null;
                 self.pose = Value::Null;
                 self.end_workout();
-                self.notice = if why.contains("os error 2") && !self.opts.sim {
+                self.notice = if why.contains("os error 2") && !self.opts.simulated() {
                     String::new()
                 } else {
                     why
@@ -595,7 +666,7 @@ impl Shell {
                 self.checks = result["checks"].clone();
                 self.load_battery(cx);
             }
-            "set_settings" if !self.opts.sim => self.settings = result.clone(),
+            "set_settings" if !self.opts.simulated() => self.settings = result.clone(),
             "set_heart_rate" if result["enabled"] == true => {
                 self.workout = Workout {
                     start: now_ms(),
@@ -603,22 +674,34 @@ impl Shell {
                     samples: vec![],
                 };
                 let start = self.workout.start;
-                cx.spawn(async move|this,cx|loop{
-                    Timer::after(Duration::from_secs(1)).await;
-                    if !this.update(cx,|s,cx|{
-                        if s.workout.start!=start{return false}
-                        if s.opts.sim && s.opts.replay.is_none(){
-                            let bpm=[82,86,93,96,92,98,105,101,104,97,95,94,88,84][s.tick%14];
-                            s.tick+=1;
-                            let t=now_ms();
-                            s.workout.record(&json!({"address":s.workout.address,"timestamp_ms":t,"bpm":bpm,"quality":"good"}),t);
+                cx.spawn(async move |this, cx| {
+                    loop {
+                        Timer::after(Duration::from_secs(1)).await;
+                        let running = this.update(cx, |s, cx| {
+                            if s.workout.start != start {
+                                return false;
+                            }
+                            #[cfg(feature = "simulator")]
+                            if s.opts.sim && !s.opts.replaying() {
+                                let t = now_ms();
+                                let sample = simulator::pulse(&s.workout.address, t, s.tick);
+                                s.tick += 1;
+                                s.workout.record(&sample, t);
+                            }
+                            cx.notify();
+                            true
+                        });
+                        if !matches!(running, Ok(true)) {
+                            break;
                         }
-                        cx.notify();true
-                    }).unwrap_or(false){break}
-                }).detach();
+                    }
+                })
+                .detach();
             }
             "set_heart_rate" => self.end_workout(),
-            "rename_device" | "set_device_setting" | "set_device_level" if !self.opts.sim => {
+            "rename_device" | "set_device_setting" | "set_device_level"
+                if !self.opts.simulated() =>
+            {
                 self.notice = self
                     .tr(
                         "Sent to AirPods. Waiting for readback.",
@@ -634,8 +717,9 @@ impl Shell {
         if !matches!(method, "get_diagnostics" | "set_settings" | "spatial_test") {
             params["address"] = self.device()["address"].clone()
         }
+        #[cfg(feature = "simulator")]
         if self.opts.sim {
-            if self.opts.replay.is_some() || self.device().is_null() {
+            if self.opts.replaying() || self.device().is_null() {
                 self.notice = self
                     .tr("Replay · read only", "Повтор · только чтение")
                     .into();
@@ -651,7 +735,10 @@ impl Shell {
             } else {
                 self.response(method, &params, &result, cx)
             }
-        } else if let Some(tx) = &self.sender {
+            cx.notify();
+            return;
+        }
+        if let Some(tx) = &self.sender {
             self.serial += 1;
             let id = self.serial;
             if self.pending.len() >= 32

@@ -13,7 +13,7 @@ PREFIX      ?= $(HOME)/.local
 BINDIR       = $(PREFIX)/bin
 SHAREDIR     = $(PREFIX)/share
 APP_ID       = dev.auricle.Auricle
-VERSION      = 2.0.0-alpha.1
+VERSION      = 2.0.0
 DEB_VERSION  = $(subst -alpha.,~alpha,$(VERSION))
 GO          ?= go
 
@@ -31,12 +31,13 @@ all: build
 # GOARCH is overridable so the package can be built for another architecture.
 # No cgo anywhere in the daemon, so cross-compiling needs no toolchain beyond
 # Go itself -- which is why arm64 works at all.
-GOARCH_HOST := $(shell $(GO) env GOARCH)
+GOARCH_HOST := $(shell $(GO) env GOHOSTARCH)
 GOARCH      ?= $(GOARCH_HOST)
+GO_BIN      = bin$(if $(filter-out $(GOARCH_HOST),$(GOARCH)),/$(GOARCH))
 
 build:
 	CGO_ENABLED=0 GOARCH=$(GOARCH) \
-	    $(GO) build -trimpath -ldflags "-s -w" -o bin/auricled ./cmd/auricled
+	    $(GO) build -trimpath -ldflags "-s -w" -o $(GO_BIN)/auricled ./cmd/auricled
 
 # Convenience: build a package for 64-bit ARM (Raspberry Pi, Asahi, arm64 VMs).
 deb-arm64:
@@ -47,7 +48,7 @@ test:
 	$(GO) test -race ./...
 
 install: build
-	install -Dm755 bin/auricled            $(DESTDIR)$(BINDIR)/auricled
+	install -Dm755 $(GO_BIN)/auricled            $(DESTDIR)$(BINDIR)/auricled
 	install -Dm755 ui/auricle-bin          $(DESTDIR)$(BINDIR)/auricle
 	install -d $(DESTDIR)$(SHAREDIR)/auricle/auricle_ui
 	install -Dm644 ui/auricle_ui/*.py      -t $(DESTDIR)$(SHAREDIR)/auricle/auricle_ui
@@ -106,26 +107,34 @@ deb: build
 clean:
 	rm -rf bin build
 
-# Native builds only. The original GTK-only cross-build is still supported.
-.PHONY: desktop check-desktop install-v2 uninstall-v2 deb-v2 rpm-v2
+# Native by default. A cross-build requires a matching Rust target and sysroot.
+.PHONY: desktop desktop-sim check-desktop install-v2 uninstall-v2 deb-v2 rpm-v2
 CARGO ?= cargo
-RUST_BIN = $(or $(CARGO_TARGET_DIR),desktop/target)/release/auricle-desktop
+RUST_BIN = $(or $(CARGO_TARGET_DIR),desktop/target)/$(if $(RUST_TARGET),$(RUST_TARGET)/)release/auricle-desktop
+ARCH = $(if $(filter amd64,$(GOARCH)),x86_64,$(if $(filter arm64,$(GOARCH)),aarch64,$(GOARCH)))
 
 desktop:
-	@test "$(GOARCH)" = "$(GOARCH_HOST)" || { echo "Build GPUI on the target architecture"; exit 1; }
-	$(CARGO) build --manifest-path desktop/Cargo.toml --release --locked
-	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-s -w" -o bin/auricle-agent ./cmd/auricle-agent
+	@test "$(RUST_TARGET)" = "$(ARCH)-unknown-linux-gnu" || \
+	  { test -z "$(RUST_TARGET)" && test "$(GOARCH)" = "$(GOARCH_HOST)"; } || \
+	  { echo "GOARCH and RUST_TARGET must describe the same architecture"; exit 1; }
+	$(CARGO) build --manifest-path desktop/Cargo.toml --release --locked $(if $(RUST_TARGET),--target $(RUST_TARGET))
+	CGO_ENABLED=0 GOARCH=$(GOARCH) $(GO) build -trimpath -ldflags "-s -w" -o $(GO_BIN)/auricle-agent ./cmd/auricle-agent
 	mkdir -p build
-	GO=$(GO) CARGO=$(CARGO) python3 scripts/third-party-notices.py > build/THIRD_PARTY.txt
+	RUST_TARGET=$(RUST_TARGET) GO=$(GO) CARGO=$(CARGO) python3 scripts/third-party-notices.py > build/THIRD_PARTY.txt
+
+desktop-sim:
+	$(CARGO) build --manifest-path desktop/Cargo.toml --profile simulation --locked --features simulator
 
 check-desktop:
 	$(CARGO) fmt --manifest-path desktop/Cargo.toml --check
 	$(CARGO) clippy --manifest-path desktop/Cargo.toml --locked --all-targets -- -D warnings
 	$(CARGO) test --manifest-path desktop/Cargo.toml --locked
+	$(CARGO) clippy --manifest-path desktop/Cargo.toml --locked --all-targets --features simulator -- -D warnings
+	$(CARGO) test --manifest-path desktop/Cargo.toml --locked --features simulator
 
 install-v2: desktop install
 	install -Dm755 $(RUST_BIN) $(DESTDIR)$(BINDIR)/auricle-desktop
-	install -Dm755 bin/auricle-agent $(DESTDIR)$(BINDIR)/auricle-agent
+	install -Dm755 $(GO_BIN)/auricle-agent $(DESTDIR)$(BINDIR)/auricle-agent
 	sed 's|^Exec=auricle-desktop|Exec=$(BINDIR)/auricle-desktop|' data/dev.auricle.Desktop.desktop > build/gen/dev.auricle.Desktop.desktop
 	install -Dm644 build/gen/dev.auricle.Desktop.desktop $(DESTDIR)$(SHAREDIR)/applications/dev.auricle.Desktop.desktop
 	sed 's|@BINDIR@|$(BINDIR)|' data/systemd/auricle-agent.service > build/gen/auricle-agent.service
@@ -157,8 +166,18 @@ deb-v2:
 rpm-v2:
 	rm -rf build/rpm-v2/stage
 	$(MAKE) install-v2 PREFIX=/usr DESTDIR=build/rpm-v2/stage
-	rpmbuild -bb --define "_dbpath $(CURDIR)/build/rpm-v2/db" --define "_topdir $(CURDIR)/build/rpm-v2" packaging/auricle.spec
+	rpmbuild -bb --target $(ARCH) --define "_dbpath $(CURDIR)/build/rpm-v2/db" --define "_topdir $(CURDIR)/build/rpm-v2" packaging/auricle.spec
 
 .PHONY: appimage
 appimage: desktop
-	scripts/build-appimage.sh $(RUST_BIN)
+	scripts/build-appimage.sh $(RUST_BIN) $(ARCH)
+
+.PHONY: packages site print-version
+print-version:
+	@echo $(VERSION)
+
+packages: deb-v2
+	scripts/build-packages.sh "$(VERSION)" "$(GOARCH)" "$(ARCH)"
+
+site:
+	python3 scripts/prepare-site.py "$(VERSION)"

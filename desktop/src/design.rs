@@ -5,6 +5,7 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 pub struct Palette {
     pub dark: bool,
     pub solid: bool,
+    pub light: f32,
     pub text: u32,
     pub muted: u32,
     pub blue: u32,
@@ -16,14 +17,15 @@ pub struct Palette {
     pub pink: u32,
 }
 impl Palette {
-    pub fn new(dark: bool, solid: bool) -> Self {
+    pub fn new(dark: bool, solid: bool, light: f32) -> Self {
         if dark {
             Self {
                 dark,
                 solid,
+                light,
                 text: 0xf4f6fb,
-                muted: 0xa8b3c6,
-                blue: 0x82b9ff,
+                muted: 0xbac3d2,
+                blue: 0x8bc6ff,
                 green: 0x48de98,
                 base: 0x10141d,
                 surface: 0x212735,
@@ -35,9 +37,10 @@ impl Palette {
             Self {
                 dark,
                 solid,
+                light,
                 text: 0x192335,
-                muted: 0x53617a,
-                blue: 0x145eda,
+                muted: 0x485872,
+                blue: 0x095ccb,
                 green: 0x058953,
                 base: 0xeef2f8,
                 surface: 0xffffff,
@@ -46,45 +49,6 @@ impl Palette {
                 pink: 0xd62c58,
             }
         }
-    }
-    pub fn selection(self, angle: f32) -> Background {
-        if self.solid {
-            return rgb(self.surface).into();
-        }
-        let (top, bottom) = if self.dark {
-            (0x435273, 0x293853)
-        } else {
-            (0xffffff, 0xf3f8ff)
-        };
-        linear_gradient(
-            angle,
-            linear_color_stop(rgb(top), 0.),
-            linear_color_stop(rgb(bottom), 1.),
-        )
-    }
-    pub fn glass(self, angle: f32) -> Div {
-        let color = if self.dark { 0x383f4fd8 } else { 0xffffffdf };
-        let bottom = if self.dark { 0x1a202dec } else { 0xe2eaf6ee };
-        let rim = if self.dark { 0xffffff31 } else { 0xfffffff0 };
-        let base = div()
-            .rounded(px(22.))
-            .border_1()
-            .border_color(rgb(self.line));
-        if self.solid {
-            return base.bg(rgb(self.surface));
-        }
-        base.bg(linear_gradient(
-            angle,
-            linear_color_stop(rgba(color), 0.),
-            linear_color_stop(rgba(bottom), 1.),
-        ))
-        .border_color(rgba(rim))
-        .shadow(vec![BoxShadow {
-            color: rgba(0x0d23501a).into(),
-            offset: point(px(0.), px(5.)),
-            blur_radius: px(18.),
-            spread_radius: px(-4.),
-        }])
     }
     pub fn group(self) -> Div {
         col()
@@ -109,7 +73,7 @@ impl Palette {
             .py(px(6.))
             .gap(px(9.))
             .justify_between()
-            .child(div().flex_1().child(label.into()))
+            .child(div().flex_1().min_w_0().child(label.into()))
             .child(tail)
     }
     pub fn heading(self, label: impl Into<SharedString>) -> Div {
@@ -157,34 +121,6 @@ pub fn button(
         .hover(|s| s.bg(rgb(if active { 0x307bec } else { p.line })))
         .active(|s| s.opacity(0.74))
         .child(body)
-}
-
-pub fn toggle(value: f32, p: Palette) -> Div {
-    let t = value.clamp(0., 1.);
-    row()
-        .w(px(43.))
-        .h(px(25.))
-        .rounded_full()
-        .bg(rgb(p.track))
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .rounded_full()
-                .bg(rgb(0x22b573))
-                .opacity(t),
-        )
-        .child(
-            div()
-                .absolute()
-                .top(px(2.))
-                .left(px(2. + 18. * t))
-                .rounded_full()
-                .w(px(21.))
-                .h(px(21.))
-                .bg(gpui::white())
-                .shadow_sm(),
-        )
 }
 
 fn line(window: &mut Window, color: u32, thickness: f32, pts: impl Iterator<Item = Point<Pixels>>) {
