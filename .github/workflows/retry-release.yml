@@ -1,0 +1,25 @@
+name: Retry v2.0.0 after checkout failure
+
+on:
+  push:
+    branches: [codex/retry-release-v2.0.0]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    if: github.event.created && github.repository == 'AlexAli29/auricle' && github.actor == 'AlexAli29'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Retry only failed jobs in the original tag run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=50378214822
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e '
+            .head_sha == "795148ad886cb46981abaa4d15712635d3870a19" and
+            .head_branch == "v2.0.0" and .path == ".github/workflows/release.yml" and
+            .run_attempt == 1 and .conclusion == "failure"'
+          gh run rerun "$run" --failed --repo "$GITHUB_REPOSITORY"
