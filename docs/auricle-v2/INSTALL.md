@@ -37,7 +37,7 @@ systemctl --user enable --now auricled.service auricle-agent.service
 
 ## Комплект для лендинга
 
-Штатная сборка в CI проходит на двух нативных машинах Ubuntu 24.04. Дополнительно нужны rpm, squashfs-tools, makepkg, fakeroot, libarchive-tools и zstd. На каждой машине выполните следующие команды в корне проекта.
+Штатная сборка в CI проходит на двух нативных машинах Ubuntu 24.04. Дополнительно нужны rpm, file, squashfs-tools, makepkg, pacman-package-manager, fakeroot, libarchive-tools и zstd. В Ubuntu утилита makepkg ищет pacman даже с флагом `--nodeps`. На каждой машине выполните следующие команды в корне проекта.
 
 ~~~sh
 scripts/appimage-runtime.sh
