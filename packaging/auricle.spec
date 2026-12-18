@@ -1,6 +1,6 @@
 Name:           auricle
 Version:        2.0.0
-Release:        0.1.alpha1%{?dist}
+Release:        1%{?dist}
 Summary:        AirPods integration for Linux
 License:        MIT
 URL:            https://github.com/AlexAli29/auricle

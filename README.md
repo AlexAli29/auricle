@@ -1,6 +1,6 @@
 # Auricle
 
-## Auricle 2.0 preview
+## Auricle 2.0
 
 The native Rust client uses GPUI on Linux. It shares the per-user Go daemon
 and existing settings with the GTK client. Experimental features include
@@ -10,9 +10,7 @@ acquisition still needs verification. See
 [device capabilities](docs/auricle-v2/DEVICE_CAPABILITIES.md).
 
 ~~~sh
-make desktop
-desktop/target/release/auricle-desktop --sim
-# For a local install with both clients
+# Local installation with both clients
 scripts/install-v2.sh
 systemctl --user daemon-reload
 systemctl --user enable --now auricled auricle-agent
@@ -23,8 +21,23 @@ Launch **Auricle 2** or run `auricle-desktop --quick`. The original
 For builds, upgrades, packaging, and removal see
 [Install](docs/auricle-v2/INSTALL.md). The
 [desktop agent](docs/auricle-v2/DESKTOP.md) handles optional HUD and profiles.
-The [simulation guide](docs/auricle-v2/TESTING.md) covers replay, visual
-checks, and the independent hardware validation path.
+For development, `make desktop-sim` builds an isolated test executable under
+`desktop/target/simulation/`. See the [testing guide](docs/auricle-v2/TESTING.md)
+for the model catalogue, replay and hardware checks.
+
+### Packages and download site
+
+`scripts/appimage-runtime.sh` downloads the pinned type-2 runtime for the current
+CPU and checks its SHA-256. Run `APPIMAGE_RUNTIME="$PWD/build/runtime-$(uname -m)" make packages`
+on each build host. It creates DEB, RPM, Arch and AppImage files in `build/release/`.
+The first three contain the daemon, desktop agent and both clients. AppImage
+contains only the native client and needs an existing auricled service.
+
+Collect the eight files from x86-64 and ARM64 in `build/release/`, run `make site`,
+then preview with `python3 -m http.server 4173 --bind 127.0.0.1 --directory site`.
+The generated `site/downloads/` is excluded from Git. The Pages workflow uses
+the matching GitHub release and checks the downloaded files against SHA256SUMS
+before deployment. See [packaging details](docs/auricle-v2/INSTALL.md).
 
 ## Original GTK client
 

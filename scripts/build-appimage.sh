@@ -4,7 +4,8 @@ set -eu
 cd "$(dirname "$0")/.."
 runtime=${APPIMAGE_RUNTIME:?Set APPIMAGE_RUNTIME to a verified AppImage type-2 runtime for the target}
 desktop=${1:-desktop/target/release/auricle-desktop}
-out="build/Auricle-$(uname -m).AppImage"
+arch=${2:-$(uname -m)}
+out="build/Auricle-$arch.AppImage"
 stage=$(mktemp -d build/AppDir.XXXXXX)
 trap 'rm -rf "$stage"' EXIT
 install -Dm755 "$desktop" "$stage/usr/bin/auricle-desktop"

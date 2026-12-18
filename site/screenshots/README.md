@@ -1,7 +1,7 @@
-# Screenshots for the landing page
+# Archived GTK screenshots
 
-All five are in place. Replace any of them in-place to update the site; an
-empty slot prints its own filename on the page, so a missing one is obvious.
+The Auricle 2 landing page uses the production GPUI captures with example data under `site/assets`.
+The original GTK screenshots below are kept for reference.
 
 | file | which screenshot |
 |---|---|

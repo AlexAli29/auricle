@@ -1,6 +1,6 @@
 # Run makepkg in packaging/ inside a local checkout.
 pkgname=auricle
-pkgver=2.0.0alpha1
+pkgver=2.0.0
 pkgrel=1
 pkgdesc="Native AirPods integration with spatial audio, GPUI and GTK controls"
 url="https://github.com/AlexAli29/auricle"
@@ -10,6 +10,16 @@ depends=('bluez' 'python-gobject' 'gtk4' 'libadwaita' 'libxcb' 'libxkbcommon-x11
 makedepends=('go' 'rust' 'pkgconf' 'clang')
 optdepends=('libmysofa: binaural playback' 'pipewire-audio: Bluetooth audio' 'wireplumber: audio profiles' 'libpulse: balance and automation' 'pipewire: spatial test playback')
 options=('!lto')
+
+# The distribution job assembles the already tested binaries from the same
+# staging tree as the DEB and RPM. Standalone makepkg builds from source.
+if [[ -n ${AURICLE_STAGE:-} ]]; then
+    options+=('!strip' '!debug')
+    package() {
+        cp -a "$AURICLE_STAGE/usr" "$pkgdir/"
+    }
+    return 0
+fi
 
 build() {
     cd "$startdir/.."

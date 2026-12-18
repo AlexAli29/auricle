@@ -24,7 +24,7 @@ def include(name, path):
 
 go = os.environ.get("GO", "go")
 cargo = os.environ.get("CARGO", "cargo")
-target = next(line.split()[1] for line in output("rustc", "-vV").splitlines()
+target = os.environ.get("RUST_TARGET") or next(line.split()[1] for line in output("rustc", "-vV").splitlines()
               if line.startswith("host:"))
 data = json.loads(output(cargo, "metadata", "--locked", "--format-version=1",
                          "--manifest-path", "desktop/Cargo.toml", "--filter-platform", target))

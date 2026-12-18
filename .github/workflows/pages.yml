@@ -3,7 +3,7 @@ name: Landing page
 on:
   push:
     branches: [main]
-    paths: ['site/**', '.github/workflows/pages.yml']
+    paths: ['site/**', 'scripts/prepare-site.py', '.github/workflows/pages.yml']
   workflow_dispatch:
 
 permissions:
@@ -35,6 +35,15 @@ jobs:
              | grep -vEi 'href="https://github\.com/'; then
             echo "the page must not load anything from another host"; exit 1
           fi
+
+      - name: Assemble the site with the matching release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(make -s print-version)
+          gh release download "v$version" --dir build/release
+          python3 scripts/prepare-site.py "$version" --verify
+          (cd site/downloads && sha256sum -c SHA256SUMS)
 
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

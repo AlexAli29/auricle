@@ -31,30 +31,39 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           pattern: auricle-v2-*
-          path: build
+          path: build/release
           merge-multiple: true
-      - name: Check both native packages
+      - name: Verify both architectures and create checksums
         run: |
-          test -f build/auricle_*_amd64.deb
-          test -f build/auricle_*_arm64.deb
+          make site
+          cp site/downloads/SHA256SUMS build/release/
+          (cd build/release && sha256sum -c SHA256SUMS)
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          files: build/*.deb
+          files: build/release/*
+          fail_on_unmatched_files: true
           generate_release_notes: true
           body: |
             ## Install
 
-            Download the `.deb` for your architecture and:
+            Choose the package for your CPU (x86_64 or ARM64). Full packages
+            include Auricle 2, the GTK client, the daemon and the desktop agent.
+            Use `apt install ./file.deb`, `dnf install ./file.rpm` or
+            `pacman -U ./file.pkg.tar.zst` with your downloaded filename and
+            administrator privileges. Start the services as your normal user.
 
             ```sh
-            sudo apt install ./auricle_*_amd64.deb
             systemctl --user daemon-reload
             systemctl --user enable --now auricled auricle-agent
             ```
 
             Then open **Auricle 2** from your applications menu.
+
+            AppImage contains only the desktop client. Make the file executable
+            and start it with the auricled user service running.
+            Download SHA256SUMS to verify the assets.
 
             ## Spatial audio
 

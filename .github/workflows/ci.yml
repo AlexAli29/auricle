@@ -48,6 +48,8 @@ jobs:
       # would otherwise only appear when a user opens the app.
       - name: Byte-compile the UI and scripts
         run: python3 -m compileall -q ui/auricle_ui scripts
+      - name: Test release assembly
+        run: python3 scripts/test-prepare-site.py
 
   package:
     runs-on: ubuntu-latest
@@ -95,20 +97,34 @@ jobs:
       - name: Install GPUI build requirements
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang libfontconfig1-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev desktop-file-utils
+          sudo apt-get install -y clang libfontconfig1-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev desktop-file-utils rpm squashfs-tools makepkg fakeroot libarchive-tools zstd
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
           rustup default stable
       - run: make check-desktop
-      - run: make deb-v2
+      - name: Build native packages from one installation tree
+        run: |
+          scripts/appimage-runtime.sh
+          APPIMAGE_RUNTIME="$PWD/build/runtime-$(uname -m)" make packages
       - name: Check native package
         run: |
           desktop-file-validate data/dev.auricle.Desktop.desktop
+          desktop-file-validate data/dev.auricle.Auricle.desktop
           dpkg-deb -x build/auricle_*_*.deb build/unpacked
-          build/unpacked/usr/bin/auricle-desktop --help
+          build/unpacked/usr/bin/auricle-desktop --help >build/usage
+          grep -F -- '--page pods|spatial|heart|profiles|tune|check]' build/usage
+          if grep -E -- '--(sim|model|replay|demo)|Simulator' build/usage build/unpacked/usr/share/applications/dev.auricle.Desktop.desktop; then
+            echo "Development controls in release package"; exit 1
+          fi
           test -x build/unpacked/usr/bin/auricle-agent
           test -x build/unpacked/usr/bin/auricle
           test -f build/unpacked/usr/lib/systemd/user/auricle-agent.service
+          rpm -qp --qf '%{ARCH} %{VERSION}\n' build/release/*.rpm
+          bsdtar -tf build/release/*.pkg.tar.zst > build/arch-files
+          grep -Fx usr/bin/auricle-desktop build/arch-files
+          build/release/*.AppImage --appimage-extract-and-run --help
       - uses: actions/upload-artifact@v4
         with:
           name: auricle-v2-${{ matrix.runner }}
-          path: build/*.deb
+          path: build/release/*
+          compression-level: 0
+          if-no-files-found: error

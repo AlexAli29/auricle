@@ -1,477 +1,159 @@
 <!doctype html>
-<html lang="en">
+<html lang="ru">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Auricle — earbud control for Linux</title>
-<meta name="description" content="A polished Linux desktop app for Apple earbuds: per-bud battery, noise control, ear detection, auto-pause and head-tracked spatial audio.">
-
-<!-- Link previews. -->
-<meta property="og:type" content="website">
-<meta property="og:title" content="Auricle — earbud control for Linux">
-<meta property="og:description" content="Per-bud battery, noise control, ear detection, auto-pause and head-tracked spatial audio for AirPods-family earbuds on Linux.">
-<meta property="og:url" content="https://alexali29.github.io/auricle/">
-<meta property="og:site_name" content="Auricle">
-<meta property="og:image" content="https://alexali29.github.io/auricle/screenshots/main.png">
-<meta property="og:image:alt" content="The Auricle window showing earbud artwork, battery rings and the noise-control selector">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Auricle — earbud control for Linux">
-<meta name="twitter:description" content="Per-bud battery, noise control, ear detection, auto-pause and head-tracked spatial audio for AirPods-family earbuds on Linux.">
-<link rel="icon" href="icon.png" type="image/png">
-<meta name="theme-color" content="#fbfbfd" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0b0c0f" media="(prefers-color-scheme: dark)">
-
-<style>
-  /* Self-contained by design: no external fonts, scripts or stylesheets. The
-     system font stack is deliberate -- redistributing a proprietary typeface
-     would be a licensing problem, and the system UI font is what the app
-     itself renders in, so the page matches the product. */
-  :root{
-    --bg:#fbfbfd; --bg-alt:#f4f5f8; --panel:#fff; --ink:#16171a; --muted:#5c616c;
-    --faint:#8b909c; --line:#e3e5ea; --accent:#2f6fed; --accent2:#8a5cf6;
-    --shadow:rgba(18,20,28,.09); --shadow-lg:rgba(18,20,28,.16);
-  }
-  @media (prefers-color-scheme:dark){
-    :root{
-      --bg:#0b0c0f; --bg-alt:#101216; --panel:#15171c; --ink:#f3f4f6; --muted:#a4a9b5;
-      --faint:#767c88; --line:#23262d; --accent:#6b96ff; --accent2:#a582ff;
-      --shadow:rgba(0,0,0,.5); --shadow-lg:rgba(0,0,0,.65);
-    }
-  }
-  :root[data-theme="dark"]{
-    --bg:#0b0c0f; --bg-alt:#101216; --panel:#15171c; --ink:#f3f4f6; --muted:#a4a9b5;
-    --faint:#767c88; --line:#23262d; --accent:#6b96ff; --accent2:#a582ff;
-    --shadow:rgba(0,0,0,.5); --shadow-lg:rgba(0,0,0,.65);
-  }
-  :root[data-theme="light"]{
-    --bg:#fbfbfd; --bg-alt:#f4f5f8; --panel:#fff; --ink:#16171a; --muted:#5c616c;
-    --faint:#8b909c; --line:#e3e5ea; --accent:#2f6fed; --accent2:#8a5cf6;
-    --shadow:rgba(18,20,28,.09); --shadow-lg:rgba(18,20,28,.16);
-  }
-  *{box-sizing:border-box}
-  html{scroll-behavior:smooth}
-  body{
-    margin:0;background:var(--bg);color:var(--ink);
-    font-family:system-ui,-apple-system,"Segoe UI",Cantarell,"Noto Sans",sans-serif;
-    line-height:1.65;-webkit-font-smoothing:antialiased;
-  }
-  .wrap{max-width:70rem;margin:0 auto;padding:0 1.5rem}
-  .narrow{max-width:44rem}
-  a{color:var(--accent)}
-
-  /* ---------- hero ---------- */
-  .hero{position:relative;overflow:hidden;text-align:center;padding:5.5rem 0 0}
-  .hero::before{
-    content:"";position:absolute;inset:-30% 0 auto;height:36rem;z-index:0;
-    background:
-      radial-gradient(50rem 22rem at 30% 0%, rgba(47,111,237,.20), transparent 70%),
-      radial-gradient(40rem 20rem at 75% 10%, rgba(138,92,246,.18), transparent 70%);
-    filter:blur(8px);pointer-events:none;
-  }
-  .hero > *{position:relative;z-index:1}
-  .brand{
-    display:inline-flex;align-items:center;gap:.55rem;font-weight:600;
-    font-size:.95rem;color:var(--muted);margin-bottom:2.25rem;
-  }
-  .brand img{
-    width:1.7rem;height:1.7rem;display:block;border-radius:.4rem;
-    box-shadow:0 .25rem .8rem var(--shadow);
-  }
-  h1{
-    font-size:clamp(2.35rem,6.2vw,4.15rem);line-height:1.03;letter-spacing:-.035em;
-    font-weight:680;margin:0 0 1.15rem;
-  }
-  h1 em{
-    font-style:normal;
-    background:linear-gradient(100deg,var(--accent),var(--accent2));
-    -webkit-background-clip:text;background-clip:text;color:transparent;
-  }
-  .lede{font-size:clamp(1.06rem,2.1vw,1.32rem);color:var(--muted);max-width:40rem;margin:0 auto 2.4rem}
-  .cta{display:flex;gap:.7rem;justify-content:center;flex-wrap:wrap}
-  .btn{
-    display:inline-flex;align-items:center;gap:.5rem;padding:.82rem 1.6rem;
-    border-radius:999px;font-weight:560;text-decoration:none;border:1px solid transparent;
-    transition:transform .16s ease,box-shadow .16s ease;
-  }
-  .btn:hover{transform:translateY(-2px)}
-  .btn-primary{
-    background:linear-gradient(140deg,var(--accent),var(--accent2));color:#fff;
-    box-shadow:0 .6rem 1.6rem var(--shadow-lg);
-  }
-  .btn-ghost{border-color:var(--line);color:var(--ink);background:var(--panel)}
-  .subnote{font-size:.85rem;color:var(--faint);margin-top:1.1rem}
-
-  /* ---------- screenshot slots ---------- */
-  .shot{margin:0}
-  .shot img{
-    width:100%;height:auto;display:block;border-radius:.9rem;
-    border:1px solid var(--line);box-shadow:0 1.2rem 3rem var(--shadow-lg);
-  }
-  .shot figcaption{font-size:.85rem;color:var(--faint);margin-top:.8rem}
-  .hero .shot{margin:3.5rem auto 0;max-width:24rem}
-  /* The app window is a tall portrait; left unconstrained it would tower over
-     the copy beside it. */
-  .row .shot{max-width:21rem;margin-inline:auto;width:100%}
-  .hero .shot figcaption{text-align:center}
-  /* A screenshot that fails to load must not render as a broken-image icon.
-     The `missing` class is added by the img's onerror handler -- never set in
-     the markup, or a successfully loaded image would stay hidden because
-     nothing removes it again. */
-  .shot.missing img{display:none}
-  .shot.missing::before{
-    content:attr(data-slot);display:flex;align-items:center;justify-content:center;
-    min-height:15rem;padding:2.25rem;text-align:center;
-    border:1px solid var(--line);border-radius:.9rem;
-    background:
-      repeating-linear-gradient(45deg,var(--bg-alt) 0 .55rem,var(--panel) .55rem 1.1rem);
-    color:var(--faint);font-size:.88rem;line-height:1.5;
-  }
-
-  /* ---------- feature rows ---------- */
-  .feature{padding:5rem 0;border-top:1px solid var(--line)}
-  .feature:nth-of-type(even){background:var(--bg-alt)}
-  .row{display:grid;gap:3rem;align-items:center;grid-template-columns:1fr}
-  @media (min-width:56rem){
-    .row{grid-template-columns:1fr 1fr;gap:4rem}
-    .row.flip .copy{order:2}
-  }
-  .kicker{
-    font-size:.78rem;font-weight:650;letter-spacing:.09em;text-transform:uppercase;
-    color:var(--accent);margin:0 0 .7rem;
-  }
-  h2{font-size:clamp(1.55rem,3.2vw,2.15rem);letter-spacing:-.022em;font-weight:640;margin:0 0 .9rem}
-  .copy p{color:var(--muted);margin:0 0 1rem}
-  .copy p:last-child{margin-bottom:0}
-  .copy strong{color:var(--ink);font-weight:600}
-  dl{margin:1.5rem 0 0;display:grid;gap:1.1rem}
-  dt{font-weight:600;font-size:.95rem;margin-bottom:.15rem}
-  dd{margin:0;color:var(--muted);font-size:.93rem}
-
-  /* ---------- generic sections ---------- */
-  section.plain{padding:5rem 0;border-top:1px solid var(--line)}
-  .sub{color:var(--muted);margin:0 0 2.25rem}
-  .grid{display:grid;gap:1.15rem;grid-template-columns:repeat(auto-fit,minmax(15.5rem,1fr))}
-  .card{
-    background:var(--panel);border:1px solid var(--line);border-radius:.9rem;padding:1.5rem;
-  }
-  .card h3{margin:0 0 .45rem;font-size:1rem;font-weight:620}
-  .card p{margin:0;color:var(--muted);font-size:.92rem}
-  .stat{font-size:1.85rem;font-weight:680;letter-spacing:-.02em;margin:0 0 .1rem;
-        background:linear-gradient(120deg,var(--accent),var(--accent2));
-        -webkit-background-clip:text;background-clip:text;color:transparent}
-  pre{
-    background:var(--panel);border:1px solid var(--line);border-radius:.8rem;
-    padding:1.1rem 1.25rem;overflow-x:auto;font-size:.87rem;line-height:1.6;margin:0 0 1.25rem;
-  }
-  code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
-  .caveat{
-    background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--accent);
-    border-radius:.6rem;padding:1.15rem 1.3rem;color:var(--muted);font-size:.92rem;
-  }
-  .caveat strong{color:var(--ink)}
-  .caveat + .caveat{margin-top:.85rem}
-  ul.plainlist{margin:0;padding-left:1.15rem;color:var(--muted);font-size:.93rem}
-  ul.plainlist li{margin:.4rem 0}
-  footer{padding:3.25rem 0 4.5rem;border-top:1px solid var(--line);color:var(--faint);font-size:.85rem}
-  footer p{margin:0 0 .6rem;max-width:44rem}
-</style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Auricle 2 — AirPods на Linux</title>
+  <meta name="description" content="Заряд, шумоподавление и пространственный звук для AirPods на Linux. Скачать Auricle для Ubuntu, Debian, Fedora, Arch Linux и других дистрибутивов.">
+  <meta name="theme-color" content="#06060a">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Auricle">
+  <meta property="og:title" content="Auricle 2 — AirPods на Linux">
+  <meta property="og:description" content="Управляйте AirPods с рабочего стола Linux. Бесплатно и с открытым кодом.">
+  <meta property="og:url" content="https://alexali29.github.io/auricle/">
+  <meta property="og:image" content="https://alexali29.github.io/auricle/assets/preview.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="icon.png" type="image/png">
+  <link rel="preload" as="font" type="font/woff2" href="assets/adwaita.woff2" crossorigin>
+  <link rel="preload" as="image" href="assets/sound.webp">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="downloads/manifest.js"></script>
+  <script defer src="site.js"></script>
 </head>
 <body>
-
-<!-- ============ hero ============ -->
-<div class="hero">
-  <div class="wrap">
-    <div class="brand"><img src="icon.png" width="256" height="256" alt="">Auricle</div>
-    <h1>Your earbuds, <em>properly supported</em> on Linux.</h1>
-    <p class="lede">
-      Battery for each bud and the case. Noise control, ear detection, auto-pause.
-      And a head-tracked sound stage that stays put in the room while you turn.
-    </p>
-    <div class="cta">
-      <a class="btn btn-primary" href="https://github.com/AlexAli29/auricle/releases/latest">Download for Linux</a>
-      <a class="btn btn-ghost" href="https://github.com/AlexAli29/auricle">View the source</a>
-    </div>
-    <p class="subnote">Debian packages · amd64 and arm64 · GTK4 and libadwaita · works with AirPods-family earbuds</p>
-
-    <figure class="shot" data-slot="site/screenshots/main.png">
-      <img src="screenshots/main.png" width="546" height="942"
-           alt="The Auricle window showing earbud artwork, battery rings for both buds and the case, and the noise-control selector"
-           onerror="this.closest('figure').classList.add('missing')">
-      <figcaption>Everything about your earbuds, in one glance.</figcaption>
-    </figure>
-  </div>
-</div>
-
-<!-- ============ battery ============ -->
-<div class="feature">
-  <div class="wrap row">
-    <div class="copy">
-      <p class="kicker">Battery</p>
-      <h2>Knows the answer even when the case is shut.</h2>
-      <p>
-        A closed case reports nothing over the accessory protocol — which is exactly
-        when you want to know. Auricle reads the earbuds' low-energy broadcasts as
-        well, so a shut case still has a level to show, and remembers the last known
-        readings across restarts.
-      </p>
-      <p>
-        Each bud and the case get their own ring, with charging shown as it happens.
-        When a reading is older than the others it fades, rather than implying it is
-        as fresh as the rest.
-      </p>
-      <dl>
-        <dt>Per-component, not an average</dt>
-        <dd>Left, right and case are tracked separately, because they drain separately.</dd>
-        <dt>Sub-second reaction to the lid</dt>
-        <dd>Opening the case is spotted from a broadcast seconds before a protocol
-        session would notice, then confirmed with a short burst of reads.</dd>
-        <dt>Survives a restart</dt>
-        <dd>Levels persist to disk, so an update or a reboot does not blank the display.</dd>
-      </dl>
-    </div>
-    <figure class="shot" data-slot="site/screenshots/battery.png">
-      <img src="screenshots/battery.png" width="546" height="942"
-           alt="Battery rings for the left bud, case and right bud with percentages"
-           onerror="this.closest('figure').classList.add('missing')">
-      <figcaption>One bud out, one charging, the case at its own level — all at a glance.</figcaption>
-    </figure>
-  </div>
-</div>
-
-<!-- ============ noise control ============ -->
-<div class="feature">
-  <div class="wrap row flip">
-    <div class="copy">
-      <p class="kicker">Noise control</p>
-      <h2>Four modes, one tap, from anywhere.</h2>
-      <p>
-        Off, Transparency, Adaptive and Cancellation — switchable from the window or
-        straight from the tray without opening anything. The selector shows what the
-        earbuds actually report, not what was last requested, so it never drifts out
-        of step with the hardware.
-      </p>
-      <p>
-        Modes the connected model does not support are hidden rather than greyed out.
-        A control you cannot use is noise; an absent one is an answer.
-      </p>
-      <dl>
-        <dt>Reflects the hardware</dt>
-        <dd>Change a mode from your phone and the app follows within a moment.</dd>
-        <dt>Available from the tray</dt>
-        <dd>Switch modes without bringing up a window, on GNOME or KDE.</dd>
-      </dl>
-    </div>
-    <div class="grid" style="align-content:start">
-      <div class="card"><h3>Off</h3><p>No processing — the earbuds pass sound through untouched.</p></div>
-      <div class="card"><h3>Transparency</h3><p>The room comes through, so you can hold a conversation.</p></div>
-      <div class="card"><h3>Adaptive</h3><p>Moves between the two as your surroundings change.</p></div>
-      <div class="card"><h3>Cancellation</h3><p>Full suppression of steady background noise.</p></div>
+<svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+  <symbol id="down" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></symbol>
+  <symbol id="external" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12"/></symbol>
+  <symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4" ry="9.5"/><path d="M3 12h18"/></symbol>
+  <symbol id="next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+  <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="3"/><path d="M4 16a3 3 0 0 1-1-2V6a3 3 0 0 1 3-3h8a3 3 0 0 1 2 1"/></symbol>
+  <symbol id="play" viewBox="0 0 24 24"><path d="M6 4.8a1 1 0 0 1 1.5-.88l12 7.2a1 1 0 0 1 0 1.76l-12 7.2A1 1 0 0 1 6 19.2Z" fill="currentColor"/></symbol>
+  <symbol id="cross" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+  <symbol id="battery" viewBox="0 0 24 24"><rect x="2" y="6" width="18" height="12" rx="3"/><path d="M23 10v4M6 12h8"/></symbol>
+  <symbol id="audio" viewBox="0 0 24 24"><path d="M3 10v4m4.5-8v12M12 3v18m4.5-15v12M21 9v6"/></symbol>
+  <symbol id="layers" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5ZM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+  <symbol id="tune" viewBox="0 0 24 24"><path d="M3 7h4m6 0h8M3 17h9m6 0h3"/><circle cx="10" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></symbol>
+</svg>
+<a class="skip" href="#download" data-en="Skip to downloads">Перейти к загрузкам</a>
+<header>
+  <div class="wrap bar">
+    <a class="brand" href="#top"><img src="icon.png" width="44" height="44" alt="">Auricle</a>
+    <nav id="links">
+      <a href="#features" data-en="Features">Возможности</a>
+      <a href="#devices" data-en="Compatibility">Совместимость</a>
+      <a href="#download" data-en="Downloads">Скачать</a>
+      <a href="#faq">FAQ</a>
+    </nav>
+    <div class="actions">
+      <button id="language" aria-label="Switch to English"><svg><use href="#globe"/></svg><span>RU</span></button>
+      <a class="github" href="https://github.com/AlexAli29/auricle" aria-label="Auricle GitHub"><img src="assets/icons/github.svg" width="19" height="19" alt=""><span>GitHub</span><svg><use href="#external"/></svg></a>
+      <button id="menu" aria-controls="links" aria-expanded="false" aria-label="Меню"><i></i><i></i></button>
     </div>
   </div>
-</div>
-
-<!-- ============ spatial audio ============ -->
-<div class="feature">
-  <div class="wrap row">
-    <div class="copy">
-      <p class="kicker">Spatial audio</p>
-      <h2>The stage stays in the room while your head moves.</h2>
-      <p>
-        Auricle presents a virtual output device that renders your audio binaurally
-        through measured head-related transfer functions, then steers it from the
-        earbuds' motion sensors 25 times a second. Turn your head and the music does
-        not turn with you — it stays where it was, the way a pair of speakers would.
-      </p>
-      <p>
-        It exists because no single tool on Linux could do it. <strong>PipeWire cannot
-        read the research-standard files</strong> holding the ear responses, and
-        <strong>ffmpeg, which can, cannot be steered while audio is playing</strong>.
-        So ffmpeg derives the responses once, offline, and PipeWire convolves them
-        live — 48 filters crossfading continuously as you move.
-      </p>
-      <dl>
-        <dt>About 2% of one CPU core</dt>
-        <dd>Measured with PipeWire's own profiler, with no dropouts.</dd>
-        <dt>Nothing proprietary redistributed</dt>
-        <dd>The responses are derived on your machine from data your distribution
-        already ships.</dd>
-        <dt>Honest when it cannot run</dt>
-        <dd>Off by default, and if something is missing it names the package — the
-        right one for your distribution.</dd>
-      </dl>
-    </div>
-    <figure class="shot" data-slot="site/screenshots/spatial.png">
-      <img src="screenshots/spatial.png" width="546" height="942"
-           alt="Device settings including a Spatial Audio toggle"
-           onerror="this.closest('figure').classList.add('missing')">
-      <figcaption>One switch. The filters are built on first use.</figcaption>
-    </figure>
-  </div>
-</div>
-
-<!-- ============ ear detection ============ -->
-<div class="feature">
-  <div class="wrap row flip">
-    <div class="copy">
-      <p class="kicker">Ear detection</p>
-      <h2>Take one out. It pauses. Put it back. It resumes.</h2>
-      <p>
-        Auricle knows which bud you are wearing and which is in the case, and pauses
-        playback through the standard desktop media interface — so it works with
-        whatever you already use, not a hand-picked list of players.
-      </p>
-      <p>
-        Getting this right meant deriving the worn state from the protocol before
-        merging in broadcast data, because the merge would otherwise mask which bud
-        was actually awake. The artwork follows: the case shows the bud that is really
-        inside it.
-      </p>
-      <dl>
-        <dt>Any MPRIS player</dt>
-        <dd>Browsers, music players, video — anything speaking the desktop standard.</dd>
-        <dt>Correct about which side</dt>
-        <dd>Worn and stowed sides come from the earbuds' own reporting, per bud.</dd>
-        <dt>Yours to configure</dt>
-        <dd>Pause on removal, resume on insert, and whether a single bud counts —
-        each can be turned off. So can the connection notifications, the low-battery
-        warning and its threshold, and the tray icon.</dd>
-      </dl>
-    </div>
-    <figure class="shot" data-slot="site/screenshots/preferences.png">
-      <img src="screenshots/preferences.png" width="546" height="942"
-           alt="The Preferences dialog with behaviour, notification and system options"
-           onerror="this.closest('figure').classList.add('missing')">
-      <figcaption>Every automatic behaviour can be turned off.</figcaption>
-    </figure>
-  </div>
-</div>
-
-<!-- ============ settings ============ -->
-<section class="plain">
-  <div class="wrap">
-    <p class="kicker">Everything else</p>
-    <h2>The settings your earbuds actually have.</h2>
-    <p class="sub narrow">Read back from the hardware, not remembered guesses — and
-    only shown when the connected model reports them.</p>
-    <div class="grid">
-      <div class="card"><h3>Conversation Awareness</h3><p>Lowers your audio when you start speaking.</p></div>
-      <div class="card"><h3>Personalized Volume</h3><p>Adapts loudness to your surroundings over time.</p></div>
-      <div class="card"><h3>Volume Control</h3><p>Enables the touch gesture on the stem.</p></div>
-      <div class="card"><h3>One-bud noise control</h3><p>Keeps noise control active when wearing a single bud.</p></div>
-      <div class="card"><h3>Automatic Ear Detection</h3><p>Turn the pause-on-removal behaviour on or off.</p></div>
-      <div class="card"><h3>Tone Volume</h3><p>How loud the earbuds' own chimes are.</p></div>
-    </div>
-  </div>
-</section>
-
-<!-- ============ engineering ============ -->
-<section class="plain">
-  <div class="wrap">
-    <p class="kicker">Under the hood</p>
-    <h2>Measured, not guessed.</h2>
-    <p class="sub narrow">
-      The accessory protocol is undocumented, so every value in this project was
-      established against real hardware — and the things that turned out to be wrong
-      are written down so nobody rediscovers them.
-    </p>
-    <div class="grid">
-      <div class="card">
-        <p class="stat">2%</p>
-        <h3>of one core</h3>
-        <p>The full binaural stage, profiled with PipeWire's own tooling. No dropouts.</p>
+</header>
+<main id="top">
+  <section class="hero">
+    <div class="field"></div>
+    <div class="wrap intro">
+      <div class="lead">
+        <a href="#download" class="version"><i></i><span data-en="Version">Версия</span> <span class="number">2.0.0</span><svg><use href="#next"/></svg></a>
+        <h1>AirPods<br><span data-en="on Linux.">на Linux.</span></h1>
+        <p data-en="Check battery levels, switch noise control modes and tune spatial audio. All from your Linux desktop.">Следите за зарядом, управляйте шумоподавлением и настраивайте пространственный звук.</p>
+        <div class="cta">
+          <a class="button primary" href="#download"><svg><use href="#down"/></svg><span data-en="Download for Linux">Скачать для Linux</span></a>
+          <button class="button glass" id="demo"><svg><use href="#play"/></svg><span data-en="Watch demo">Смотреть демо</span></button>
+        </div>
+        <div class="note" data-en="Free and open source · MIT License">Бесплатно · Открытый код · Лицензия MIT</div>
       </div>
-      <div class="card">
-        <p class="stat">25 Hz</p>
-        <h3>pose updates</h3>
-        <p>Head orientation fused from the sensor stream, with drift corrected while
-        you hold still.</p>
-      </div>
-      <div class="card">
-        <p class="stat">24</p>
-        <h3>measured directions</h3>
-        <p>Ear responses derived on your machine and checked against the physics of a
-        head before being used.</p>
-      </div>
-      <div class="card">
-        <p class="stat">0</p>
-        <h3>lines of native glue</h3>
-        <p>A cgo-free Go daemon, which is why the arm64 build is a one-line change
-        rather than a project.</p>
+      <div class="showcase" role="group" aria-label="AirPods" tabindex="0">
+        <div class="product" id="product" data-art="pro3">
+          <img class="bud left" alt="" src="assets/models/pro3-left.webp" fetchpriority="high" draggable="false">
+          <img class="bud right" alt="" src="assets/models/pro3-right.webp" fetchpriority="high" draggable="false">
+        </div>
+        <div class="reading left glass" aria-hidden="true"><b>L</b><span>88%</span><i></i></div>
+        <div class="reading right glass" aria-hidden="true"><b>R</b><span>92%</span><i></i></div>
+        <div class="pager">
+          <button class="round glass" id="prev" aria-label="Предыдущая модель"><svg><use href="#next"/></svg></button>
+          <span aria-live="polite" aria-atomic="true" id="model">AirPods Pro 3</span>
+          <button class="round glass" id="forward" aria-label="Следующая модель"><svg><use href="#next"/></svg></button>
+        </div>
       </div>
     </div>
-    <p class="sub" style="margin-top:2rem">
-      Dead ends are documented too: an elegant rotation scheme that failed because
-      interaural delay cannot be interpolated, and a PipeWire bug that corrupts the
-      heap on wide graph fan-out. Both are in
-      <a href="https://github.com/AlexAli29/auricle/tree/main/docs">the docs</a>,
-      with the numbers.
-    </p>
+  </section>
+  <div class="distros wrap">
+    <a href="#download" data-format="deb"><img src="assets/icons/ubuntu.svg" alt="">Ubuntu</a>
+    <a href="#download" data-format="deb"><img src="assets/icons/debian.svg" alt="">Debian</a>
+    <a href="#download" data-format="rpm"><img src="assets/icons/fedora.svg" alt="">Fedora</a>
+    <a href="#download" data-format="arch"><img src="assets/icons/archlinux.svg" alt="">Arch Linux</a>
+    <a href="#download" data-format="appimage"><img src="assets/icons/appimage.svg" alt="">AppImage</a>
   </div>
-</section>
-
-<!-- ============ install ============ -->
-<section class="plain">
-  <div class="wrap narrow">
-    <p class="kicker">Install</p>
-    <h2>Two commands and it is running.</h2>
-    <p class="sub">Grab the package for your architecture from the
-      <a href="https://github.com/AlexAli29/auricle/releases/latest">latest release</a>:</p>
-<pre><code>sudo apt install ./auricle_*_amd64.deb
-systemctl --user daemon-reload
-systemctl --user enable --now auricled</code></pre>
-    <p class="sub">Open <strong>Auricle</strong> from your applications menu. The
-    background service starts with your session from then on.</p>
-
-    <figure class="shot" data-slot="site/screenshots/connect.png"
-            style="margin:2.5rem 0 0;max-width:24rem">
-      <img src="screenshots/connect.png" width="546" height="942"
-           alt="Auricle showing paired earbuds that are not currently connected, with a Connect button"
-           onerror="this.closest('figure').classList.add('missing')">
-      <figcaption>Paired but asleep? Connect without leaving the app.</figcaption>
-    </figure>
-
-    <h2 style="margin-top:2.5rem">Turning on spatial audio</h2>
-    <p class="sub">Flip the switch in the app, then pick <strong>Auricle Spatial
-    Audio</strong> as your output in Settings → Sound. The first time, the ear
-    responses are derived on your machine — a few seconds, once.</p>
-
-    <div class="caveat">
-      <strong>Head tracking is verified on AirPods Pro 3.</strong> Which direction the
-      earbuds report a turn in is not yet established per session, so the stage may
-      occasionally move the wrong way. That is why spatial audio is opt-in rather
-      than on by default.
+  <section class="wrap section" id="features">
+    <div class="features">
+      <div class="feature-text">
+        <p class="eyebrow" data-en="Features">Возможности</p>
+        <h2 data-en="Your sound, your way.">Звук под вашим контролем.</h2>
+        <div id="feature-picks">
+          <button data-screen="pods" aria-pressed="true"><svg><use href="#battery"/></svg><span><strong data-en="Battery and noise control">Заряд и шумоподавление</strong><small data-en="See the charge of each earbud and case. Switch between listening modes with a click.">Проверяйте заряд каждого наушника и кейса. Меняйте режим прослушивания одним нажатием.</small></span></button>
+          <button data-screen="spatial" aria-pressed="false"><svg><use href="#audio"/></svg><span><strong data-en="Spatial audio">Пространственный звук</strong><small data-en="Set up virtual speakers in PipeWire. Try experimental head tracking on supported models.">Настройте виртуальные колонки в PipeWire. На совместимых моделях можно попробовать отслеживание движений головы.</small></span></button>
+          <button data-screen="profiles" aria-pressed="false"><svg><use href="#layers"/></svg><span><strong data-en="App profiles">Профили приложений</strong><small data-en="Use noise cancellation for music and transparency for calls. The desktop agent can switch profiles for you.">Включите шумоподавление для музыки и прозрачность для звонков. Агент переключит профиль автоматически.</small></span></button>
+          <button data-screen="tune" aria-pressed="false"><svg><use href="#tune"/></svg><span><strong data-en="Auto-pause and settings">Автопауза и настройки</strong><small data-en="Pause playback when you take out a bud. Pick when to resume and which alerts to receive.">Снимите наушник, чтобы поставить музыку на паузу. Выберите, когда продолжить воспроизведение и о чём вас уведомлять.</small></span></button>
+        </div>
+      </div>
+      <figure class="screen"><img id="screen" src="assets/pods-ru.webp" width="930" height="1275" loading="lazy" alt="Главное окно Auricle"></figure>
     </div>
-    <div class="caveat">
-      <strong>The motion sensor cannot be switched off.</strong> It streams whenever
-      the earbuds are connected, regardless of this app — measured, and not something
-      Auricle introduced.
+  </section>
+  <section class="wrap section" id="devices">
+    <p class="eyebrow" data-en="Compatibility">Совместимость</p>
+    <h2 data-en="Find your AirPods.">Найдите свои AirPods.</h2>
+    <p class="sub" data-en="Choose a generation to see its features. Available controls depend on firmware and the data reported by your headphones.">Выберите поколение, чтобы узнать его возможности. Набор доступных настроек зависит от прошивки и данных, которые передают наушники.</p>
+    <div class="compat">
+      <div class="families" id="families"></div>
+      <div class="spec" aria-live="polite">
+        <div id="mini"></div>
+        <div><h3 id="spec-title"></h3><ul id="capabilities"></ul></div>
+      </div>
     </div>
-  </div>
-</section>
-
-<!-- ============ requirements ============ -->
-<section class="plain">
-  <div class="wrap narrow">
-    <p class="kicker">Requirements</p>
-    <h2>What it needs.</h2>
-    <ul class="plainlist">
-      <li>A modern Linux desktop with BlueZ — developed on Ubuntu with GNOME on Wayland</li>
-      <li>GTK4 and libadwaita for the window</li>
-      <li>For spatial audio only: PipeWire, <code>pw-cli</code>, <code>libmysofa</code>
-          and <code>ffmpeg</code> — installed as recommendations, not requirements</li>
-      <li>Everything except spatial audio works without PipeWire</li>
-      <li>Other earbud models are identified but not yet verified</li>
-    </ul>
-  </div>
-</section>
-
-<footer>
-  <div class="wrap">
-    <p>Auricle is an independent project, not affiliated with or endorsed by Apple Inc.
-    “AirPods” is a trademark of Apple Inc., used here only to describe compatibility.</p>
-    <p><a href="https://github.com/AlexAli29/auricle">Source, issues and documentation on GitHub</a></p>
-  </div>
+    <p class="footnote" data-en="Auricle recognizes 14 variants. Hardware testing is limited to AirPods Pro 3.">Auricle распознаёт 14 вариантов AirPods. На реальном устройстве проверялись только AirPods Pro 3.</p>
+  </section>
+  <section id="download" class="downloads">
+    <div class="wrap section">
+      <p class="eyebrow">Auricle <span class="number">2.0.0</span></p>
+      <div class="download-head">
+        <h2 data-en="Download for Linux.">Скачать для Linux.</h2>
+        <div class="segment" role="group" aria-label="CPU">
+          <button aria-pressed="true" data-arch="x86_64">x86_64</button>
+          <button aria-pressed="false" data-arch="aarch64">ARM64</button>
+        </div>
+      </div>
+      <p class="sub" data-en="Choose x86_64 for Intel and AMD, or ARM64 for 64-bit ARM devices. Run uname -m in a terminal to check.">Для Intel и AMD выберите x86_64, для 64-битных ARM — ARM64. Проверить архитектуру можно командой uname -m.</p>
+      <div id="packages"></div>
+      <div class="footnote" id="checks">
+        <a href="downloads/SHA256SUMS" download><svg><use href="#down"/></svg>SHA256SUMS</a>
+        <a href="downloads/Auricle-all.zip" download><svg><use href="#down"/></svg><span data-en="Download all builds">Скачать все сборки</span><span id="zip-size">ZIP</span></a>
+      </div>
+      <p id="fallback"><a href="https://github.com/AlexAli29/auricle/releases" data-en="All releases on GitHub ↗">Все выпуски на GitHub ↗</a></p>
+    </div>
+  </section>
+  <section class="wrap section questions" id="faq">
+    <div><p class="eyebrow">FAQ</p><h2 data-en="Questions?">Остались вопросы?</h2></div>
+    <div class="faqs">
+      <details><summary data-en="What do I need to run Auricle?">Что нужно для работы Auricle?</summary><p data-en="The desktop app requires a Vulkan driver, BlueZ, D-Bus and systemd user services. Full packages include the GTK client and the background services. DEB packages need GTK 4.14 or newer. Optional spatial audio requires PipeWire, WirePlumber, libmysofa and a SOFA profile.">Для приложения нужны драйвер Vulkan, BlueZ, D-Bus и пользовательские службы systemd. Полные пакеты включают службы и клиент GTK. Для DEB нужен GTK 4.14 или новее. Для пространственного звука дополнительно нужны PipeWire, WirePlumber, libmysofa и профиль SOFA.</p></details>
+      <details><summary data-en="How do I connect my AirPods?">Как подключить AirPods?</summary><p data-en="Pair your AirPods in the Bluetooth settings of your desktop. Install a full package and start the services using the instructions above. Open Auricle 2 and select the paired device.">Создайте пару в настройках Bluetooth вашего рабочего стола. Установите полный пакет и запустите службы по инструкции выше. Откройте Auricle 2 и выберите устройство.</p></details>
+      <details><summary data-en="Which package should I choose?">Какой пакет выбрать?</summary><p data-en="For a first install, choose the full package for your distribution. AppImage runs the desktop client if you already have the auricled service installed.">Для первой установки выберите полный пакет своего дистрибутива. AppImage подойдёт, если служба auricled уже установлена и нужен только графический клиент.</p></details>
+      <details><summary data-en="Where is my data stored?">Где хранятся данные?</summary><p data-en="Settings and optional battery history are stored locally in your Linux user account. Auricle does not require a cloud account.">Настройки и необязательная история заряда хранятся локально в вашей учётной записи Linux. Облачный аккаунт не нужен.</p></details>
+    </div>
+  </section>
+</main>
+<footer class="wrap">
+  <a class="brand" href="#top"><img src="icon.png" width="36" height="36" alt="">Auricle</a>
+  <p data-en="An independent project, not affiliated with Apple. AirPods is a trademark of Apple Inc.">Независимый проект, не связанный с Apple. AirPods — товарный знак Apple Inc.</p>
+  <a href="https://github.com/AlexAli29/auricle/releases" data-en="Releases">Все выпуски</a>
+  <a href="https://github.com/AlexAli29/auricle/issues" data-en="Report an issue">Сообщить об ошибке</a>
 </footer>
-
+<dialog id="player" aria-labelledby="video-title">
+  <div><strong id="video-title" data-en="Auricle 2 · Overview">Auricle 2 · Обзор</strong><button class="round" id="close" aria-label="Закрыть"><svg><use href="#cross"/></svg></button></div>
+  <video controls playsinline muted preload="none"></video>
+</dialog>
 </body>
 </html>

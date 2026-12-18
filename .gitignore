@@ -12,3 +12,6 @@ ui/dev-screenshots/
 /packaging/src/
 /packaging/pkg/
 /packaging/*.pkg.tar.*
+
+# Assembled by make site, including the release manifest and checksums.
+/site/downloads/

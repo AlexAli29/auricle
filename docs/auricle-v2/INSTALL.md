@@ -1,16 +1,15 @@
 # Установка, обновление и удаление
 
-Это предварительная сборка 2.0. Для разработки нужны Rust stable с Cargo, Go не ниже 1.26.5, компилятор C/C++, pkg-config, libxkbcommon с X11, libxcb, Fontconfig и Wayland. Для запуска требуются Vulkan с драйвером GPU, шрифты, BlueZ, сессионный D-Bus. GTK4, libadwaita и PyGObject нужны старому клиенту. Аудиоинтеграция использует PipeWire, WirePlumber, pactl, libmysofa с SOFA и Python 3.10+. Сборка не настраивает ядро, кодек, системную громкость или маршрут по умолчанию.
+Версия 2.0.0. Для разработки нужны Rust stable с Cargo, Go не ниже 1.26.5, компилятор C/C++, pkg-config, libxkbcommon с X11, libxcb, Fontconfig и Wayland. Для запуска требуются Vulkan с драйвером GPU, шрифты, BlueZ, сессионный D-Bus. GTK4, libadwaita и PyGObject нужны старому клиенту. Аудиоинтеграция использует PipeWire, WirePlumber, pactl, libmysofa с SOFA и Python 3.10+. Сборка не настраивает ядро, кодек, системную громкость или маршрут по умолчанию.
 
 ## Локальный запуск
 
 ~~~sh
 make desktop build
-desktop/target/release/auricle-desktop --sim --lang ru
-desktop/target/release/auricle-desktop --demo --theme dark
+desktop/target/release/auricle-desktop --lang ru
 ~~~
 
-Симулятор не требует работающего демона. Обычное окно по умолчанию использует сокет текущего пользователя. Не запускайте две копии auricled в одном XDG_RUNTIME_DIR.
+Клиент подключается к сокету auricled текущего пользователя. Для проверки интерфейса без наушников есть [отдельная сборка разработчика](TESTING.md). Не запускайте две копии auricled в одном XDG_RUNTIME_DIR.
 
 ## Установка в домашний каталог
 
@@ -30,11 +29,24 @@ systemctl --user enable --now auricled.service auricle-agent.service
 ## Пакеты
 
 - **Arch / Omarchy**. Из локального checkout выполните `cd packaging && makepkg -s`. Установка полученного пакета выполняется отдельно. При работе в исходном дереве удобно задать `BUILDDIR="$(mktemp -d)"` для временного каталога makepkg. PKGBUILD рассчитан на соседний репозиторий, публикация в AUR не выполняется.
-- **Ubuntu**. В целевой системе установите Go и Rust нужной версии, build-essential, clang, pkg-config, libfontconfig1-dev, libxkbcommon-x11-dev, libxcb1-dev, libwayland-dev, dpkg-dev. Команда `make deb-v2` создаёт нативный DEB. Пакет указывает минимальную glibc, фактически требуемую бинарным файлом. Собранный на Omarchy вариант требует 2.44 и не подходит для Ubuntu 24.04. Для Ubuntu используйте её собственную сборку. CI включает нативные задания amd64 и arm64.
+- **Ubuntu**. В целевой системе установите Go и Rust нужной версии, build-essential, clang, pkg-config, libfontconfig1-dev, libxkbcommon-x11-dev, libxcb1-dev, libwayland-dev, dpkg-dev. Команда `make deb-v2` создаёт нативный DEB. Пакет указывает минимальную glibc, фактически требуемую бинарным файлом. При обычной сборке на Omarchy с glibc 2.44 исполняемый файл может потребовать более новую glibc, чем установлена в Ubuntu 24.04. Для Ubuntu используйте её собственную сборку. CI включает нативные задания amd64 и arm64.
 - **Fedora**. Установите rpm-build и соответствующие devel-пакеты для GPUI. `make rpm-v2` использует staging в build/rpm-v2, результаты в RPMS. Собирать на целевой версии дистрибутива из-за glibc.
-- **AppImage**. Только клиент и симулятор. Для работы с наушниками нужен установленный auricled и для автоматизации — агент. Примонтированный образ имеет временный путь и не подходит для постоянного systemd ExecStart. Укажите проверенный [type-2 runtime](https://github.com/AppImage/type2-runtime) своей архитектуры в APPIMAGE_RUNTIME и запустите `make appimage` с mksquashfs. Системные GPU-библиотеки, glibc, wpctl и D-Bus остаются внешними. Без FUSE доступен `--appimage-extract-and-run --sim`.
+- **AppImage**. Только графический клиент. Для работы с наушниками нужен установленный auricled и для автоматизации — агент. Примонтированный образ имеет временный путь и не подходит для постоянного systemd ExecStart. Укажите проверенный [type-2 runtime](https://github.com/AppImage/type2-runtime) своей архитектуры в APPIMAGE_RUNTIME и запустите `make appimage` с mksquashfs. Системные GPU-библиотеки, glibc, wpctl и D-Bus остаются внешними. Без FUSE доступен `--appimage-extract-and-run`.
 
 Старые `make install`, `make deb`, `make deb-arm64` продолжают собирать GTK с Go-демоном. Для полного комплекта используйте цели с суффиксом -v2.
+
+## Комплект для лендинга
+
+Штатная сборка в CI проходит на двух нативных машинах Ubuntu 24.04. Дополнительно нужны rpm, squashfs-tools, makepkg, fakeroot, libarchive-tools и zstd. На каждой машине выполните следующие команды в корне проекта.
+
+~~~sh
+scripts/appimage-runtime.sh
+APPIMAGE_RUNTIME="$PWD/build/runtime-$(uname -m)" make packages
+~~~
+
+Для кросс-сборки на заранее подготовленной машине нужны системные библиотеки целевой архитектуры, компилятор и линкер, стандартная библиотека Rust, LLVM и соответствующий runtime. Например, для ARM64 передайте `GOARCH=arm64 RUST_TARGET=aarch64-unknown-linux-gnu`. Скрипт сверяет архитектуру трёх бинарных файлов и runtime. Для Arch используется подготовленное дерево пакета, поэтому повторная сборка из исходников внутри makepkg не нужна.
+
+Скопируйте содержимое обоих каталогов `build/release` в один и выполните `make site`. Скрипт проверяет наличие всех восьми файлов, формирует данные о версиях и моделях, контрольные суммы и общий ZIP в `site/downloads`. Страница открывается локально после запуска `python3 -m http.server 4173 --directory site --bind 127.0.0.1`. Чтобы сверить файлы опубликованного релиза, положите рядом с ними SHA256SUMS и запустите `python3 scripts/prepare-site.py "$(make -s print-version)" --verify`. Для обновления Pages после выпуска тега используйте существующий ручной запуск Landing page.
 
 ## Условия распространения
 

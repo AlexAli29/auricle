@@ -6,7 +6,8 @@ Architecture: amd64
 Depends: python3 (>= 3.10), python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, libgtk-4-1 (>= 4.14), bluez
 Recommends: pulseaudio-utils, gnome-shell-extension-appindicator,
  pipewire, pipewire-bin, libmysofa1, wireplumber
-Maintainer: Auricle Project <auricle@example.invalid>
+Maintainer: Auricle Project <103141456+AlexAli29@users.noreply.github.com>
+Bugs: https://github.com/AlexAli29/auricle/issues
 Homepage: https://github.com/AlexAli29/auricle
 Description: Battery, noise control and auto-pause for AirPods
  Auricle brings a polished AirPods experience to Linux desktops:
