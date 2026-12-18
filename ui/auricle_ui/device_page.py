@@ -303,6 +303,10 @@ class DevicePage(Gtk.Box):
 
         if connected:
             battery = device.get("battery") or {}
+            single = device.get("model_kind") == "airpods_max"
+            self._left_cell.set_tooltip_text("Headphones" if single else "Left earbud")
+            self._case_cell.set_visible(not single)
+            self._right_cell.set_visible(not single)
             self._update_ring_badges(device)
             self._left_cell.set_battery(battery.get("left"))
             self._case_cell.set_battery(battery.get("case"))

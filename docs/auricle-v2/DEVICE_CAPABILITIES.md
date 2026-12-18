@@ -1,10 +1,37 @@
 # AirPods settings parity · daemon and accessory
 
-The reference device is AirPods Pro 3, BlueZ Apple PID 0x2027. The daemon
-also recognizes AirPods 1–4, Pro and Pro 2, Max and their known revisions
-in [model.go](../../internal/airpods/model.go). Model flags are upper bounds.
-The following table describes IPC and firmware support, independently of
-whether a particular desktop frontend exposes a control.
+The daemon and Rust simulator share [models.json](../../internal/airpods/models.json).
+There are 14 AirPods variants including connector and charging-case revisions.
+The catalogue covers Apple Bluetooth AirPods. Wired EarPods and Beats are outside
+this catalogue. Recognition uses the Apple Bluetooth product ID first, then
+the AAP model number when available. A recognizable name provides a fallback
+for devices without a known Bluetooth ID. A name or A-number alone cannot
+enable the private workout channel.
+
+| Model | Bluetooth product ID (hex) | Listening modes |
+|---|---|---|
+| AirPods 1, 2, 3, 4 | 2002, 200F, 2013, 2019 | No noise control |
+| AirPods 4 ANC | 201B | Adaptive |
+| AirPods 5 | 2036, 2037 | Adaptive |
+| AirPods 5 with wireless charging | 2030, 2032 | Adaptive |
+| Pro 1 | 200E | ANC and transparency |
+| Pro 2 Lightning, USB-C | 2014, 2024 | Adaptive |
+| Pro 3 | 2027 | Adaptive |
+| Max 1 Lightning, USB-C | 200A, 201F | ANC and transparency |
+| Max 2 | 202D | Adaptive |
+
+Adaptive models also have ANC and transparency. Head tracking is excluded for
+AirPods 1 and 2. These flags are upper bounds. AAP availability, sensor streams
+and settings still depend on the connected device. Only Pro 3 has prior local
+hardware observations. The other variants are covered by catalogue and simulator
+tests. Switching a simulated model resets the device fixture.
+
+Sources include [Apple model numbers](https://support.apple.com/en-us/109525),
+[AirPods 5 specifications](https://www.apple.com/airpods-5/specs/),
+[Max 2 features](https://www.apple.com/airpods-max/),
+[Bluetooth PIDs](https://theapplewiki.com/wiki/Bluetooth_PIDs),
+[AirPods 4 mappings](https://github.com/chrisjunlee/airpods-battery-health)
+and [AirPods 5 and Max 2 product IDs](https://github.com/mooons/airpods-fw).
 
 ## M11 — Settings
 

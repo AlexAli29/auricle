@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AlexAli29/auricle/internal/airpods"
 	"github.com/AlexAli29/auricle/internal/airpods/aap"
 	"github.com/AlexAli29/auricle/internal/ble"
 	"github.com/AlexAli29/auricle/internal/bluetooth"
@@ -55,5 +56,20 @@ func TestChargingSideRequiresCurrentPair(t *testing.T) {
 	right.State = aap.ChargeStateCharging
 	if chargingSide([]aap.BatteryReading{left, right}) != "" {
 		t.Error("ambiguous charging")
+	}
+}
+
+func TestMaxSingleBattery(t *testing.T) {
+	model, _ := airpods.Identify("bluetooth:v004Cp202dd0001", "")
+	rt := &deviceRuntime{model: model, battery: unknownBattery(), lowBattNotified: map[string]bool{}}
+	applyBattery(&rt.battery, []aap.BatteryReading{{Component: aap.ComponentHeadset, Level: 12, State: aap.ChargeStateDischarging}})
+	if line := rt.batteryLine(); line != "Headphones 12%" {
+		t.Errorf("tray: %q", line)
+	}
+	if messages := lowBatteryCrossings(rt, 20); len(messages) != 1 {
+		t.Errorf("duplicate headset alerts: %v", messages)
+	}
+	if messages := lowBatteryCrossings(rt, 20); len(messages) != 0 {
+		t.Errorf("repeat alert: %v", messages)
 	}
 }

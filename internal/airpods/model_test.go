@@ -42,3 +42,44 @@ func TestIdentify(t *testing.T) {
 		})
 	}
 }
+
+func TestCatalogueIdentities(t *testing.T) {
+	for _, tc := range []struct {
+		pid, number, id string
+		noise, adaptive bool
+	}{
+		{"2002", "A1523", "airpods-1", false, false},
+		{"200F", "A2031", "airpods-2", false, false},
+		{"2013", "A2564", "airpods-3", false, false},
+		{"2019", "A3050", "airpods-4", false, false},
+		{"201B", "A3056", "airpods-4-anc", true, true},
+		{"2036", "A3532", "airpods-5", true, true},
+		{"2037", "A3531", "airpods-5", true, true},
+		{"2030", "A3440", "airpods-5-wireless", true, true},
+		{"2032", "A3439", "airpods-5-wireless", true, true},
+		{"200E", "A2083", "pro-1", true, false},
+		{"2014", "A2698", "pro-2", true, true},
+		{"2024", "A3048", "pro-2-usbc", true, true},
+		{"2027", "A3064", "pro-3", true, true},
+		{"200A", "A2096", "max-1", true, false},
+		{"201F", "A3184", "max-1-usbc", true, false},
+		{"202D", "A3454", "max-2", true, true},
+	} {
+		t.Run(tc.pid, func(t *testing.T) {
+			m, ok := airpods.IdentifyWithNumber("bluetooth:v004Cp"+tc.pid+"d0000", "unrelated alias", "A1523")
+			if !ok || m.ID != tc.id || m.Caps.NoiseControl != tc.noise || m.Caps.AdaptiveMode != tc.adaptive || m.Caps.HeartRate != (tc.id == "pro-3") {
+				t.Fatalf("unexpected product %+v", m)
+			}
+			alt, ok := airpods.IdentifyWithNumber("bluetooth:v004Cpffffd0000", "alias", tc.number)
+			if !ok || alt.ID != tc.id || alt.Caps.HeartRate {
+				t.Errorf("metadata resolved to %+v", alt)
+			}
+		})
+	}
+	if _, ok := airpods.IdentifyWithNumber("BLUETOOTH:V0075P2027D0001", "AirPods Pro 3", "A3064"); ok {
+		t.Fatal("accepted another vendor")
+	}
+	if m, ok := airpods.Identify("", "Alex’s AirPods Pro 3"); !ok || m.Caps.HeartRate {
+		t.Fatal("name must not authorize heart rate")
+	}
+}

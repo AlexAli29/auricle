@@ -123,6 +123,10 @@ func (history batteryHistory) update(previous readings, event batteryUpdate) rea
 		record := history[addr]
 		var next [3]reading
 		for i, b := range []ipc.ComponentBattery{d.Battery.Left, d.Battery.Right, d.Battery.Case} {
+			// ComponentHeadset occupies the legacy left and right IPC slots.
+			if i > 0 && d.ModelKind == "airpods_max" {
+				break
+			}
 			if !b.Present || b.Level < 0 || b.Level > 100 {
 				continue
 			}

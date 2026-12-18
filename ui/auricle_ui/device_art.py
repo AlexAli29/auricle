@@ -154,7 +154,7 @@ def variant_for(model_kind: str, model_name: str) -> str:
         return "max"
     if model_kind == "airpods_pro" or "pro" in name:
         return "pro"
-    if any(tag in name for tag in ("3rd", "4", "four")):
+    if any(tag in name for tag in ("3rd", "airpods 3", "airpods 4", "airpods 5", "four")):
         return "classic_short"
     return "classic_long"
 

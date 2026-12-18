@@ -1,0 +1,72 @@
+[
+  {
+    "id": "airpods-1", "name": "AirPods 1", "kind": "airpods", "art": "classic",
+    "products": ["2002"], "numbers": ["A1523", "A1722"],
+    "capabilities": {"ear_detection": true}
+  },
+  {
+    "id": "airpods-2", "name": "AirPods 2", "kind": "airpods", "art": "classic",
+    "products": ["200F"], "numbers": ["A2032", "A2031"],
+    "capabilities": {"ear_detection": true}
+  },
+  {
+    "id": "airpods-3", "name": "AirPods 3", "kind": "airpods", "art": "open3",
+    "products": ["2013"], "numbers": ["A2565", "A2564"],
+    "capabilities": {"ear_detection": true, "head_tracking": true}
+  },
+  {
+    "id": "airpods-4", "name": "AirPods 4", "kind": "airpods", "art": "open",
+    "products": ["2019"], "numbers": ["A3053", "A3050", "A3054"],
+    "capabilities": {"ear_detection": true, "head_tracking": true}
+  },
+  {
+    "id": "airpods-4-anc", "name": "AirPods 4 (ANC)", "kind": "airpods", "art": "open",
+    "products": ["201B"], "numbers": ["A3056", "A3055", "A3057"],
+    "capabilities": {"ear_detection": true, "head_tracking": true, "noise_control": true, "adaptive_mode": true, "conversation_awareness": true}
+  },
+  {
+    "id": "airpods-5", "name": "AirPods 5", "kind": "airpods", "art": "open",
+    "products": ["2036", "2037"], "numbers": ["A3531", "A3532", "A3533"],
+    "capabilities": {"ear_detection": true, "head_tracking": true, "noise_control": true, "adaptive_mode": true, "conversation_awareness": true}
+  },
+  {
+    "id": "airpods-5-wireless", "name": "AirPods 5 (Wireless Charging Case)", "kind": "airpods", "art": "open",
+    "products": ["2030", "2032"], "numbers": ["A3439", "A3440", "A3441"],
+    "capabilities": {"ear_detection": true, "head_tracking": true, "noise_control": true, "adaptive_mode": true, "conversation_awareness": true}
+  },
+  {
+    "id": "pro-1", "name": "AirPods Pro 1", "kind": "airpods_pro", "art": "pro",
+    "products": ["200E"], "numbers": ["A2084", "A2083"],
+    "capabilities": {"ear_detection": true, "head_tracking": true, "noise_control": true}
+  },
+  {
+    "id": "pro-2", "name": "AirPods Pro 2 (Lightning)", "kind": "airpods_pro", "art": "pro",
+    "products": ["2014"], "numbers": ["A2931", "A2699", "A2698"],
+    "capabilities": {"ear_detection": true, "head_tracking": true, "noise_control": true, "adaptive_mode": true, "conversation_awareness": true}
+  },
+  {
+    "id": "pro-2-usbc", "name": "AirPods Pro 2 (USB-C)", "kind": "airpods_pro", "art": "pro",
+    "products": ["2024"], "numbers": ["A3047", "A3048", "A3049"],
+    "capabilities": {"ear_detection": true, "head_tracking": true, "noise_control": true, "adaptive_mode": true, "conversation_awareness": true}
+  },
+  {
+    "id": "pro-3", "name": "AirPods Pro 3", "kind": "airpods_pro", "art": "pro3",
+    "products": ["2027"], "numbers": ["A3063", "A3064", "A3065"],
+    "capabilities": {"ear_detection": true, "head_tracking": true, "noise_control": true, "adaptive_mode": true, "conversation_awareness": true, "heart_rate": true}
+  },
+  {
+    "id": "max-1", "name": "AirPods Max 1 (Lightning)", "kind": "airpods_max", "art": "max",
+    "products": ["200A"], "numbers": ["A2096"],
+    "capabilities": {"ear_detection": true, "head_tracking": true, "noise_control": true}
+  },
+  {
+    "id": "max-1-usbc", "name": "AirPods Max 1 (USB-C)", "kind": "airpods_max", "art": "max",
+    "products": ["201F"], "numbers": ["A3184"],
+    "capabilities": {"ear_detection": true, "head_tracking": true, "noise_control": true}
+  },
+  {
+    "id": "max-2", "name": "AirPods Max 2", "kind": "airpods_max", "art": "max",
+    "products": ["202D"], "numbers": ["A3454"],
+    "capabilities": {"ear_detection": true, "head_tracking": true, "noise_control": true, "adaptive_mode": true, "conversation_awareness": true}
+  }
+]

@@ -313,15 +313,19 @@ func (d *Daemon) deviceLoop(ctx context.Context) {
 }
 
 func (d *Daemon) handleDeviceUpdate(ctx context.Context, dev bluetooth.Device) {
-	model, isAirPods := airpods.Identify(dev.Modalias, displayName(dev))
+	key := strings.ToUpper(dev.Address)
+	d.mu.Lock()
+	rt, known := d.devices[key]
+	var number string
+	if known {
+		number = rt.modelNumber
+	}
+	model, isAirPods := airpods.IdentifyWithNumber(dev.Modalias, displayName(dev), number)
 	if !isAirPods || !dev.Paired {
+		d.mu.Unlock()
 		d.handleDeviceRemoved(dev)
 		return
 	}
-	key := strings.ToUpper(dev.Address)
-
-	d.mu.Lock()
-	rt, known := d.devices[key]
 	if !known {
 		rt = &deviceRuntime{
 			inEarCount:      -1,
@@ -520,7 +524,7 @@ func (d *Daemon) handleAAPEvent(key string, client *aap.Client, ev aap.Event) {
 		rt.chargingSide = chargingSide(ev.Battery)
 		s := d.store.Get()
 		if firstReport && s.NotifyConnect {
-			notifyConnect = batteryLine(rt.battery)
+			notifyConnect = rt.batteryLine()
 		}
 		if s.NotifyLowBattery {
 			lowBatt = lowBatteryCrossings(rt, s.LowBatteryThreshold)
@@ -629,6 +633,9 @@ func (d *Daemon) handleAAPEvent(key string, client *aap.Client, ev aap.Event) {
 			rt.firmware = ev.Metadata.FirmwareVersion
 		}
 		rt.modelNumber = ev.Metadata.ModelNumber
+		if m, ok := airpods.IdentifyWithNumber(rt.bt.Modalias, displayName(rt.bt), rt.modelNumber); ok {
+			rt.model = m
+		}
 	case ev.Unknown != nil:
 		d.log.Debug("unknown AAP frame", "address", key,
 			"opcode", fmt.Sprintf("%#04x", ev.Unknown.Opcode))
@@ -896,7 +903,7 @@ func (d *Daemon) refreshTray() {
 	if rt := d.devices[d.trayKey]; rt != nil {
 		st.Connected = true
 		st.DeviceName = displayName(rt.bt)
-		st.BatteryLine = batteryLine(rt.battery)
+		st.BatteryLine = rt.batteryLine()
 		st.NoiseMode = rt.noiseMode.String()
 		st.NoiseControl = rt.aapConnected && rt.model.Caps.NoiseControl
 		st.AdaptiveMode = rt.supportsModes(8)
@@ -923,6 +930,7 @@ func (d *Daemon) fullState() ipc.FullState {
 			Address:               rt.bt.Address,
 			Name:                  displayName(rt.bt),
 			Model:                 rt.model.Name,
+			ModelID:               rt.model.ID,
 			ModelKind:             string(rt.model.Kind),
 			Paired:                rt.bt.Paired,
 			Connected:             rt.bt.Connected,
@@ -1098,6 +1106,10 @@ func lowBatteryCrossings(rt *deviceRuntime, threshold int) []string {
 			msgs = append(msgs, fmt.Sprintf("%s %s at %d%%", displayName(rt.bt), label, c.Level))
 		}
 	}
+	if rt.model.Kind == airpods.KindAirPodsMax {
+		check("battery", rt.battery.Left)
+		return msgs
+	}
 	check("left earbud", rt.battery.Left)
 	check("right earbud", rt.battery.Right)
 	check("case", rt.battery.Case)
@@ -1125,7 +1137,8 @@ func formatReadings(readings []aap.BatteryReading) string {
 	return strings.Join(parts, " ")
 }
 
-func batteryLine(b ipc.BatteryState) string {
+func (rt *deviceRuntime) batteryLine() string {
+	b := rt.battery
 	var parts []string
 	add := func(label string, c ipc.ComponentBattery) {
 		if c.Present && c.Level >= 0 {
@@ -1136,9 +1149,13 @@ func batteryLine(b ipc.BatteryState) string {
 			parts = append(parts, fmt.Sprintf("%s %d%%%s", label, c.Level, bolt))
 		}
 	}
-	add("Left", b.Left)
-	add("Right", b.Right)
-	add("Case", b.Case)
+	if rt.model.Kind == airpods.KindAirPodsMax {
+		add("Headphones", b.Left)
+	} else {
+		add("Left", b.Left)
+		add("Right", b.Right)
+		add("Case", b.Case)
+	}
 	return strings.Join(parts, " · ")
 }
 

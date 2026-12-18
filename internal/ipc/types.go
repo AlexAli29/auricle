@@ -64,6 +64,7 @@ type DeviceState struct {
 	Address          string       `json:"address"`
 	Name             string       `json:"name"`
 	Model            string       `json:"model"`
+	ModelID          string       `json:"model_id,omitempty"`
 	ModelKind        string       `json:"model_kind"`
 	Paired           bool         `json:"paired"`
 	Connected        bool         `json:"connected"`

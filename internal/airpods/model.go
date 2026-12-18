@@ -3,6 +3,8 @@
 package airpods
 
 import (
+	_ "embed"
+	"encoding/json"
 	"strings"
 )
 
@@ -38,36 +40,62 @@ type Capabilities struct {
 
 // Model is a recognized product.
 type Model struct {
-	Name string
-	Kind Kind
-	Caps Capabilities
+	ID   string       `json:"id"`
+	Name string       `json:"name"`
+	Kind Kind         `json:"kind"`
+	Caps Capabilities `json:"capabilities"`
 }
 
 const appleVendorID = 0x004C
 
-// Bluetooth SIG-style modalias product IDs observed for AirPods models.
-// Sources: public reverse-engineering projects (OpenPods device lists,
-// librepods) and local observation.
-var modelsByProduct = map[uint16]Model{
-	0x2002: {"AirPods (1st generation)", KindAirPods, Capabilities{EarDetection: true}},
-	0x200F: {"AirPods (2nd generation)", KindAirPods, Capabilities{EarDetection: true}},
-	0x2013: {"AirPods (3rd generation)", KindAirPods, Capabilities{EarDetection: true, HeadTracking: true}},
-	0x2019: {"AirPods (3rd generation)", KindAirPods, Capabilities{EarDetection: true, HeadTracking: true}},
-	0x200E: {"AirPods Pro", KindAirPodsPro, Capabilities{NoiseControl: true, EarDetection: true, HeadTracking: true}},
-	0x2014: {"AirPods Pro (2nd generation)", KindAirPodsPro, Capabilities{NoiseControl: true, AdaptiveMode: true, EarDetection: true, HeadTracking: true, ConversationAwareness: true}},
-	0x2024: {"AirPods Pro (2nd generation)", KindAirPodsPro, Capabilities{NoiseControl: true, AdaptiveMode: true, EarDetection: true, HeadTracking: true, ConversationAwareness: true}},
-	// 0x2027 verified locally: reports model number A3064 (AirPods Pro 3).
-	0x2027: {"AirPods Pro 3", KindAirPodsPro, Capabilities{HeartRate: true, NoiseControl: true, AdaptiveMode: true, EarDetection: true, HeadTracking: true, ConversationAwareness: true}},
-	0x200A: {"AirPods Max", KindAirPodsMax, Capabilities{NoiseControl: true, EarDetection: true, HeadTracking: true}},
-	0x201F: {"AirPods Max", KindAirPodsMax, Capabilities{NoiseControl: true, EarDetection: true, HeadTracking: true}},
-	0x2032: {"AirPods 4", KindAirPods, Capabilities{EarDetection: true, HeadTracking: true}},
-	0x2033: {"AirPods 4 (ANC)", KindAirPods, Capabilities{NoiseControl: true, AdaptiveMode: true, EarDetection: true, HeadTracking: true, ConversationAwareness: true}},
+// The simulator consumes the same catalogue. See DEVICE_CAPABILITIES.md for sources.
+//
+//go:embed models.json
+var catalog []byte
+
+var modelsByProduct = make(map[uint16]Model)
+var modelsByNumber = make(map[string]Model)
+var modelsByName = make(map[string]Model)
+
+func init() {
+	var entries []struct {
+		Model
+		Products []string
+		Numbers  []string
+	}
+	if err := json.Unmarshal(catalog, &entries); err != nil {
+		panic(err)
+	}
+	for _, entry := range entries {
+		name := strings.ToLower(entry.Name)
+		if entry.ID == "" || name == "" || modelsByName[name].ID != "" {
+			panic("invalid AirPods model: " + name)
+		}
+		modelsByName[name] = entry.Model
+		for _, hex := range entry.Products {
+			pid, err := parseHex16(hex)
+			if err != nil || modelsByProduct[pid].ID != "" {
+				panic("invalid or duplicate AirPods PID: " + hex)
+			}
+			modelsByProduct[pid] = entry.Model
+		}
+		for _, number := range entry.Numbers {
+			if modelsByNumber[number].ID != "" {
+				panic("duplicate AirPods model number: " + number)
+			}
+			modelsByNumber[number] = entry.Model
+		}
+	}
 }
 
-// Identify decides whether a device is AirPods-family, using the modalias
-// (e.g. "bluetooth:v004Cp2027dD415") and falling back to name heuristics for
-// unknown product IDs. ok is false for non-Apple or non-AirPods devices.
+// Identify matches the BlueZ product before considering a user-editable alias.
 func Identify(modalias, name string) (Model, bool) {
+	return IdentifyWithNumber(modalias, name, "")
+}
+
+// IdentifyWithNumber can refine an uncertain name after the first AAP metadata
+// packet. Only the verified Bluetooth product may enable the workout channel.
+func IdentifyWithNumber(modalias, name, number string) (Model, bool) {
 	vendor, product, parsed := parseModalias(modalias)
 	if parsed {
 		if vendor != appleVendorID {
@@ -76,20 +104,33 @@ func Identify(modalias, name string) (Model, bool) {
 		if m, known := modelsByProduct[product]; known {
 			return m, true
 		}
-		// Apple device with an unrecognized product ID: fall through to the
-		// name heuristic so brand-new models still work.
+	}
+	if m, ok := modelsByNumber[strings.ToUpper(strings.TrimSpace(number))]; ok {
+		m.Caps.HeartRate = false
+		return m, true
 	}
 	lower := strings.ToLower(name)
-	if !strings.Contains(lower, "airpods") {
+	_, suffix, ok := strings.Cut(lower, "airpods")
+	if !ok {
 		return Model{}, false
 	}
+	// Match an explicit generation, including aliases prefixed with the
+	// owner's name. Do not infer a particular connector from a generic name.
+	if m, ok := modelsByName["airpods "+strings.TrimSpace(suffix)]; ok {
+		m.Caps.HeartRate = false
+		return m, true
+	}
+	suffix = strings.TrimSpace(suffix)
+	caps := Capabilities{EarDetection: true}
 	switch {
-	case strings.Contains(lower, "max"):
-		return Model{"AirPods Max", KindAirPodsMax, Capabilities{NoiseControl: true, EarDetection: true}}, true
-	case strings.Contains(lower, "pro"):
-		return Model{"AirPods Pro", KindAirPodsPro, Capabilities{NoiseControl: true, AdaptiveMode: true, EarDetection: true, ConversationAwareness: true}}, true
+	case strings.HasPrefix(suffix, "max"):
+		caps.NoiseControl = true
+		return Model{Name: "AirPods Max", Kind: KindAirPodsMax, Caps: caps}, true
+	case strings.HasPrefix(suffix, "pro"):
+		caps.NoiseControl = true
+		return Model{Name: "AirPods Pro", Kind: KindAirPodsPro, Caps: caps}, true
 	default:
-		return Model{"AirPods", KindAirPods, Capabilities{EarDetection: true}}, true
+		return Model{Name: "AirPods", Kind: KindAirPods, Caps: caps}, true
 	}
 }
 
@@ -107,7 +148,7 @@ func ProductID(modalias string) (product uint16, ok bool) {
 // parseModalias extracts vendor and product from a BlueZ modalias string of
 // the form "bluetooth:vXXXXpYYYYdZZZZ" (hex, case-insensitive).
 func parseModalias(modalias string) (vendor, product uint16, ok bool) {
-	s, found := strings.CutPrefix(modalias, "bluetooth:")
+	s, found := strings.CutPrefix(strings.ToLower(modalias), "bluetooth:")
 	if !found {
 		return 0, 0, false
 	}
