@@ -45,6 +45,7 @@ BASE_DEVICE = {
     "address": "F4:33:B7:2C:CE:20",
     "name": "Alex's AirPods Pro",
     "model": "AirPods Pro 2",
+    "model_id": "pro-2",
     "model_kind": "airpods_pro",
     "paired": True,
     "connected": True,

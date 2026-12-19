@@ -2,7 +2,7 @@
 Type=Application
 Name=Auricle
 GenericName=Earbud Manager
-Comment=Battery, noise control and auto-pause for AirPods
+Comment=Unofficial app, independent of Apple. Battery, noise control and auto-pause for AirPods
 Exec=auricle
 Icon=dev.auricle.Auricle
 Terminal=false

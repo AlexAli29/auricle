@@ -13,7 +13,7 @@ PREFIX      ?= $(HOME)/.local
 BINDIR       = $(PREFIX)/bin
 SHAREDIR     = $(PREFIX)/share
 APP_ID       = dev.auricle.Auricle
-VERSION      = 2.0.0
+VERSION      = 2.1.0
 DEB_VERSION  = $(subst -alpha.,~alpha,$(VERSION))
 GO          ?= go
 
@@ -47,12 +47,18 @@ test:
 	$(GO) vet ./...
 	$(GO) test -race ./...
 
+icons:
+	python3 scripts/make-icon.py
+
 install: build
 	install -Dm755 $(GO_BIN)/auricled            $(DESTDIR)$(BINDIR)/auricled
 	install -Dm755 ui/auricle-bin          $(DESTDIR)$(BINDIR)/auricle
 	install -d $(DESTDIR)$(SHAREDIR)/auricle/auricle_ui
 	install -Dm644 ui/auricle_ui/*.py      -t $(DESTDIR)$(SHAREDIR)/auricle/auricle_ui
 	install -Dm644 ui/auricle_ui/style.css -t $(DESTDIR)$(SHAREDIR)/auricle/auricle_ui
+	for asset in ui/auricle_ui/products/*/*.png; do \
+	    install -Dm644 "$$asset" "$(DESTDIR)$(SHAREDIR)/auricle/$${asset#ui/}"; \
+	done
 	mkdir -p build/gen
 	sed "s|@BINDIR@|$(BINDIR)|" data/systemd/auricled.service > build/gen/auricled.service
 	install -Dm644 build/gen/auricled.service $(DESTDIR)$(SYSTEMD_USER_DIR)/auricled.service
@@ -181,3 +187,7 @@ packages: deb-v2
 
 site:
 	python3 scripts/prepare-site.py "$(VERSION)"
+
+.PHONY: studio
+studio: desktop-sim
+	$(or $(CARGO_TARGET_DIR),desktop/target)/simulation/auricle-desktop --studio $(if $(MODEL),--model $(MODEL)) $(if $(FINISH),--finish $(FINISH))

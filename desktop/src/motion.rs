@@ -53,6 +53,21 @@ pub struct Motion {
     pub preview: Option<(&'static str, usize)>,
 }
 impl Motion {
+    pub fn reset_product(&mut self) {
+        for k in [
+            "bud-l",
+            "bud-r",
+            "wear-l",
+            "wear-r",
+            "case-visible",
+            "lid",
+            "left",
+            "right",
+            "case",
+        ] {
+            self.springs.remove(k);
+        }
+    }
     pub fn begin(&mut self, reduced: bool) {
         let now = Instant::now();
         self.dt = self

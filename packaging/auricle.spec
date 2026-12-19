@@ -1,5 +1,5 @@
 Name:           auricle
-Version:        2.0.0
+Version:        2.1.0
 Release:        1%{?dist}
 Summary:        AirPods integration for Linux
 License:        MIT
@@ -10,6 +10,7 @@ Recommends:     pipewire-utils, wireplumber, libmysofa, pulseaudio-utils
 %description
 Auricle includes the per-user accessory daemon, desktop agent,
 native GPUI controls and GTK companion.
+Auricle is an unofficial project independent of Apple.
 
 %install
 mkdir -p %{buildroot}

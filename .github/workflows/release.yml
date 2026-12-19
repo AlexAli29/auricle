@@ -46,6 +46,15 @@ jobs:
           fail_on_unmatched_files: true
           generate_release_notes: true
           body: |
+            Auricle is an unofficial Linux app. It is independent of Apple.
+
+            [Watch the connection panel](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/docs/auricle-v2/media/pairing.mp4) · [Explore supported models](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/docs/auricle-v2/PRODUCT.md)
+
+            Bluetooth pairing is handled by Linux. The 3D animation appears
+            while a connection is pending, when BlueZ reports that state.
+            To preview the models without hardware, run `make studio` from
+            the source tree.
+
             ## Install
 
             Choose the package for your CPU (x86_64 or ARM64). Full packages

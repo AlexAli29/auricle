@@ -16,3 +16,4 @@ Description: Battery, noise control and auto-pause for AirPods
  pause/resume, desktop notifications, a tray icon, and built-in
  diagnostics. Runs as a per-user background service with a
  GTK4/libadwaita control app.
+ Auricle is an unofficial project independent of Apple.

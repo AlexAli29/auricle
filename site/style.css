@@ -73,7 +73,7 @@ h1 span{display:inline-block;white-space:nowrap;padding:0 .08em .085em 0;backgro
 .dragging #product{transition-duration:.6s,.32s,0s}
 .bud{position:absolute;display:block;width:auto;height:65%;object-fit:contain;filter:drop-shadow(0 32px 24px #08041b59);animation:drift 7s ease-in-out infinite}
 .bud.left{left:9%;top:25%;rotate:5deg}
-.bud.right{right:6%;top:9%;height:62%;rotate:10deg;animation-delay:-3.3s}
+.bud.right{right:5%;top:10%;height:60%;rotate:10deg;animation-delay:-3.3s}
 .product[data-art=max] .left{height:88%;top:4%;left:50%;translate:-50%;rotate:-5deg}
 .product[data-art=classic] .left{left:17.5%;top:18%;rotate:0deg;height:72%}
 .product[data-art=classic] .right{right:19%;top:9%;rotate:0deg;height:72%}
@@ -129,6 +129,7 @@ h2{font-size:clamp(42px,4.3vw,68px);font-weight:595;letter-spacing:-.026em;word-
 .spec li{display:flex;gap:5px;align-items:center}
 .spec svg{width:17px;height:17px;color:var(--green)}
 .footnote{margin-top:30px}
+.independent{font-size:14px;color:#b6b7c8;margin-top:10px;line-height:1.5;text-wrap:balance}
 .downloads{background:radial-gradient(ellipse at 80% 0,#29214f6b,transparent 48%),#0e0e16;border-block:1px solid var(--line)}
 .download-head,.pkg-line{justify-content:space-between;gap:20px}
 .segment{border-radius:32px;padding:4px;background:#05050b8c;border:1px solid var(--line);position:relative}
@@ -319,7 +320,9 @@ video{width:100%;aspect-ratio:16/9;display:block;background:#06060a}
   .lead p{font-size:16px;padding:0 5px}
   .reading{font-size:12px}
   .reading.left{left:-2%;bottom:19%}
-  .bud.left{left:12%}
+  .bud.left{left:9%}
+  .bud.right{right:4%;top:15%}
+  .independent{font-size:12px;text-shadow:0 1px 4px #06060a}
   .pager{font-size:14px}
   .note{font-size:12px}
   .distros{column-gap:23px}

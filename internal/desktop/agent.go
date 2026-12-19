@@ -35,6 +35,35 @@ func connected(state ipc.FullState) snapshot {
 	return result
 }
 
+// Keep the popup's transport observations separate from the command snapshot.
+func visible(state ipc.FullState) snapshot {
+	items := connected(state)
+	for _, intro := range state.Introductions {
+		addr, err := net.ParseMAC(intro.Address)
+		if err != nil || len(addr) != 6 || intro.ModelID == "" {
+			continue
+		}
+		key := strings.ToUpper(addr.String())
+		if _, ok := items[key]; !ok {
+			items[key] = ipc.DeviceState{Address: key, ModelID: intro.ModelID, Name: intro.Name, Connecting: true}
+		}
+	}
+	return items
+}
+
+func pairedOnly(items snapshot) snapshot {
+	if items == nil {
+		return nil
+	}
+	result := snapshot{}
+	for key, d := range items {
+		if d.Paired && d.Connected {
+			result[key] = d
+		}
+	}
+	return result
+}
+
 type message struct {
 	Event string          `json:"event"`
 	Data  json.RawMessage `json:"data"`
@@ -113,7 +142,7 @@ func watchDaemon(ctx context.Context, updates chan<- snapshot) {
 			}
 			delay = time.Second
 			select {
-			case updates <- connected(state):
+			case updates <- visible(state):
 				return false, nil
 			case <-ctx.Done():
 				return true, ctx.Err()
@@ -141,6 +170,7 @@ type agent struct {
 	ctx     context.Context
 	desktop string
 	state   atomic.Pointer[snapshot]
+	visible atomic.Pointer[snapshot]
 }
 
 // Run owns a single D-Bus name and follows auricled across service restarts.
@@ -170,15 +200,20 @@ func Run(parent context.Context) error {
 	}()
 	var audio chan struct{}
 	var stopAudio context.CancelFunc
-	var previous snapshot
+	var previous, previousVisible snapshot
 	huds := map[string]context.CancelFunc{}
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-bus.Context().Done():
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			return errors.New("session bus disconnected")
-		case next := <-updates:
+		case shown := <-updates:
+			next := pairedOnly(shown)
+			a.visible.Store(&shown)
 			a.state.Store(&next)
 			if batteryChanged(previous, next) {
 				select {
@@ -204,19 +239,22 @@ func Run(parent context.Context) error {
 				}
 			}
 			for addr, stop := range huds {
-				if _, ok := next[addr]; !ok {
+				if _, ok := shown[addr]; !ok {
 					stop()
 					delete(huds, addr)
 				}
 			}
-			changed := len(previous) != len(next)
-			for addr, d := range next {
-				prev, existed := previous[addr]
-				if previous != nil && !existed {
+			for addr := range shown {
+				if _, existed := previousVisible[addr]; !existed && previousVisible != nil {
 					hudCtx, stop := context.WithTimeout(ctx, time.Second)
 					huds[addr] = stop
 					go a.hud(hudCtx, bus, addr)
 				}
+			}
+			previousVisible = shown
+			changed := len(previous) != len(next)
+			for addr, d := range next {
+				prev, existed := previous[addr]
 				changed = changed || !existed || !prev.AAPConnected && d.AAPConnected
 			}
 			if changed {

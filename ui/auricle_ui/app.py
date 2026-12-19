@@ -78,19 +78,19 @@ class AuricleApp(Adw.Application):
         if hasattr(Adw, "AboutDialog"):
             about = Adw.AboutDialog(
                 application_name=PRODUCT_NAME,
-                application_icon="audio-headphones",
+                application_icon=APP_ID,
                 version=VERSION,
                 developer_name="The Auricle Project",
                 license_type=Gtk.License.GPL_3_0,
-                comments="Manage AirPods on Linux: battery, in-ear "
-                         "detection and noise control.")
+                comments="Unofficial AirPods controls for Linux. Auricle is independent of Apple.")
             about.present(self._window)
         else:  # libadwaita < 1.5
             about = Adw.AboutWindow(
                 transient_for=self._window,
                 application_name=PRODUCT_NAME,
-                application_icon="audio-headphones",
+                application_icon=APP_ID,
                 version=VERSION,
                 developer_name="The Auricle Project",
+                comments="Unofficial AirPods controls for Linux. Auricle is independent of Apple.",
                 license_type=Gtk.License.GPL_3_0)
             about.present()

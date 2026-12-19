@@ -115,7 +115,11 @@ func (a *agent) hud(ctx context.Context, bus *dbus.Conn, addr string) {
 	if quiet(ctx, bus) || ctx.Err() != nil {
 		return
 	}
-	if _, ok := a.device(addr); !ok {
+	current := a.visible.Load()
+	if current == nil {
+		return
+	}
+	if _, ok := (*current)[addr]; !ok {
 		return
 	}
 	if err := a.launch("--hud", "--device", addr); err != nil {

@@ -107,7 +107,7 @@ class AuricleWindow(Adw.ApplicationWindow):
             icon_name="audio-headphones-symbolic",
             title="No Earbuds Found",
             description=("Pair your AirPods in the system Bluetooth settings "
-                         "and they will appear here."))
+                         "and they will appear here.\nAuricle is an unofficial app, independent of Apple."))
         button = Gtk.Button(label="Open Bluetooth Settings",
                             halign=Gtk.Align.CENTER)
         button.add_css_class("pill")

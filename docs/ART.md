@@ -2,21 +2,16 @@
 
 ## What ships by default
 
-Auricle draws its device images **procedurally** (`ui/auricle_ui/device_art.py`)
-— gradient-shaded, blur-lit vector art rendered by GSK at any scale, in both
-themes, with animation: the case lid springs open when the case wakes up,
-buds rise out when you take them from the case, settle back when stowed,
-fade when a bud disconnects, and the whole scene dims while disconnected.
+The [native GPUI renderer](auricle-v2/PRODUCT.md) uses Auricle's own indexed
+meshes and studio lighting. The GTK client ships matching stills in
+`auricle_ui/products` for the hero and battery rings. Its existing GSK
+drawing path remains available when a set cannot be loaded. Run
+`python scripts/product-stills.py` after updating the geometry. This also
+refreshes the transparent views used by the landing page.
 
-Why not photoreal renders out of the box:
-
-- **Apple's own imagery** (marketing renders, the USDZ AR models on
-  apple.com) is copyrighted and cannot be redistributed in this project.
-- **Community 3D models** (Sketchfab etc.) each carry their own license.
-  Many are "Standard" (no redistribution) or CC-BY-NC; bundling one in a
-  MIT-licensed app is only possible for genuinely permissive uploads, with
-  attribution shipped alongside. That's a per-asset legal decision, so the
-  app doesn't hard-depend on any.
+The original SVG mark lives in `data/icons/dev.auricle.Auricle.svg`.
+Run `make icons` to regenerate the desktop, tray and web sizes using
+librsvg and ImageMagick. Rebuild both executables after changing the mark.
 
 ## Plugging in photoreal sprites
 

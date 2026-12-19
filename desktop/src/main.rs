@@ -35,6 +35,11 @@ impl AssetSource for Assets {
         if path == "icons/sim.svg" {
             return Ok(Some(Cow::Borrowed(include_bytes!("../dev/sim.svg"))));
         }
+        if path == "brand.png" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../../data/icons/hicolor/64x64/apps/dev.auricle.Auricle.png"
+            ))));
+        }
         Ok(Self::get(path).map(|a| a.data))
     }
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
@@ -61,6 +66,10 @@ struct Options {
     lang: Option<String>,
     #[cfg(feature = "simulator")]
     demo: bool,
+    #[cfg(feature = "simulator")]
+    studio: bool,
+    #[cfg(feature = "simulator")]
+    finish: Option<String>,
     bench: bool,
 }
 const PAGES: &[&str] = &[
@@ -97,6 +106,16 @@ impl Options {
         }
     }
 
+    fn studio(&self) -> bool {
+        #[cfg(feature = "simulator")]
+        {
+            self.studio
+        }
+        #[cfg(not(feature = "simulator"))]
+        {
+            false
+        }
+    }
     fn page_count(&self) -> usize {
         #[cfg(feature = "simulator")]
         if self.sim && !self.demo && !self.replaying() {
@@ -110,8 +129,12 @@ fn main() -> Result<()> {
     let mut args = env::args().skip(1);
     let mut opts = Options::default();
     #[cfg(feature = "simulator")]
-    if env::args().any(|s| matches!(s.as_str(), "--sim" | "--demo" | "--replay" | "--model"))
-        && env::args().any(|s| matches!(s.as_str(), "--call" | "--waybar" | "--record"))
+    if env::args().any(|s| {
+        matches!(
+            s.as_str(),
+            "--studio" | "--finish" | "--sim" | "--demo" | "--replay" | "--model"
+        )
+    }) && env::args().any(|s| matches!(s.as_str(), "--call" | "--waybar" | "--record"))
     {
         bail!("simulation cannot access the live socket")
     }
@@ -123,6 +146,13 @@ fn main() -> Result<()> {
         match arg.as_str() {
             #[cfg(feature = "simulator")]
             "--sim" => opts.sim = true,
+            #[cfg(feature = "simulator")]
+            "--studio" => {
+                opts.sim = true;
+                opts.studio = true;
+            }
+            #[cfg(feature = "simulator")]
+            "--finish" => opts.finish = Some(next()?),
             #[cfg(feature = "simulator")]
             "--model" => {
                 let id = next()?;
@@ -198,7 +228,7 @@ fn main() -> Result<()> {
                 );
                 #[cfg(feature = "simulator")]
                 println!(
-                    "  (--sim | --demo) [--model ID] | --replay FILE\n  Simulator models: {}",
+                    "  (--sim | --demo | --studio) [--model ID] [--finish NAME] | --replay FILE\n  Simulator models: {}",
                     auricle_desktop::device::catalog()
                         .iter()
                         .filter_map(|m| m["id"].as_str())
@@ -213,6 +243,20 @@ fn main() -> Result<()> {
     #[cfg(feature = "simulator")]
     if opts.model.is_some() && (!opts.sim || opts.replay.is_some()) {
         bail!("--model requires --sim or --demo and cannot be used with replay")
+    }
+    #[cfg(feature = "simulator")]
+    if opts.studio && (opts.demo || opts.replaying())
+        || opts.finish.is_some() && (!opts.sim || opts.replaying())
+    {
+        bail!("select one simulator source")
+    }
+    #[cfg(feature = "simulator")]
+    if let Some(finish) = &opts.finish {
+        let id = opts.model.as_deref().unwrap_or("pro-3");
+        let model = auricle_desktop::studio::Model::for_device(&json!({"model_id":id}));
+        if !model.options().contains(&finish.as_str()) {
+            bail!("unknown finish for {id}: {finish}")
+        }
     }
     #[cfg(feature = "simulator")]
     if opts.demo && opts.replaying() {
@@ -354,6 +398,12 @@ fn main() -> Result<()> {
                     if let Some(id) = &opts.model {
                         simulator::select_model(&mut state, id);
                     }
+                    if let Some(value) = &opts.finish {
+                        state["devices"][0]["finish"] = json!(value);
+                    }
+                    if opts.studio {
+                        simulator::waiting(&mut state);
+                    }
                     (state, settings)
                 } else {
                     (state, settings)
@@ -368,10 +418,13 @@ fn main() -> Result<()> {
                     launched,
                     opts,
                     motion: Motion::default(),
+                    product: product::Player::new(),
                     sender: None,
                     serial: 0,
                     pending: HashMap::new(),
                     notice: String::new(),
+                    link_error: String::new(),
+                    hud_identity: Value::Null,
                     checks: Value::Null,
                     audio: Value::Null,
                     battery: Value::Null,
@@ -434,12 +487,15 @@ struct Shell {
     serial: u64,
     pending: HashMap<u64, (&'static str, Value)>,
     notice: String,
+    link_error: String,
+    hud_identity: Value,
     checks: Value,
     audio: Value,
     battery: Value,
     pose: Value,
     pose_time: Option<Instant>,
     motion: Motion,
+    product: product::Player,
     workout: Workout,
     confirm: bool,
     saved: Value,
@@ -499,7 +555,16 @@ impl Shell {
         }
         if self.opts.hud {
             cx.spawn(async move |this, cx| {
-                Timer::after(Duration::from_millis(3300)).await;
+                // Keep an opt-in HUD around for the result of an observed link.
+                // No pairing timeout or success is inferred from its lifetime.
+                for _ in 0..45 {
+                    Timer::after(Duration::from_millis(1000)).await;
+                    let wait = this.update(cx, |s, _| product::waiting(&s.overview_device()));
+                    if !matches!(wait, Ok(true)) {
+                        break;
+                    }
+                }
+                Timer::after(Duration::from_millis(2300)).await;
                 let _ = this.update(cx, |s, cx| {
                     s.closing = true;
                     cx.notify()
@@ -574,12 +639,14 @@ impl Shell {
             Event::Ready(tx) => {
                 self.sender = Some(tx);
                 self.notice.clear();
+                self.link_error.clear();
                 if self.opts.page == 5 {
                     self.invoke("get_diagnostics", json!({}), cx)
                 }
             }
             Event::Offline(why) => {
                 self.sender = None;
+                self.link_error.clear();
                 self.pending.clear();
                 self.state = Value::Null;
                 self.settings = Value::Null;
@@ -598,12 +665,22 @@ impl Shell {
                 match v["event"].as_str() {
                     Some("state") => {
                         let before = self.device()["address"].clone();
+                        let was_waiting = product::waiting(self.device());
+                        let was_connected = self.device()["connected"] == true;
                         let previous_profile = self.device()["audio_profile"].clone();
                         self.state = data.clone();
                         if self.opts.device.is_empty()
                             && let Some(addr) = self.device()["address"].as_str()
                         {
                             self.opts.device = addr.to_owned();
+                        }
+                        // A failure belongs to one attempt. Battery updates must
+                        // not dismiss it or keep it across the next connection.
+                        if before != self.device()["address"]
+                            || !was_waiting && product::waiting(self.device())
+                            || was_connected != (self.device()["connected"] == true)
+                        {
+                            self.link_error.clear();
                         }
                         if before != self.device()["address"]
                             || self.device()["connected"] != true
@@ -625,7 +702,15 @@ impl Shell {
                     }
                     Some("settings") => self.settings = data.clone(),
                     Some("error") => {
-                        self.notice = data["message"].as_str().unwrap_or("IPC error").into()
+                        let current = self.device()["address"]
+                            .as_str()
+                            .unwrap_or(&self.opts.device);
+                        if data["address"]
+                            .as_str()
+                            .is_none_or(|a| a.eq_ignore_ascii_case(current))
+                        {
+                            self.link_error = data["message"].as_str().unwrap_or("IPC error").into()
+                        }
                     }
                     Some("heart_rate") => self.workout.record(data, now_ms()),
                     Some("head")
@@ -714,6 +799,9 @@ impl Shell {
     }
     fn invoke(&mut self, method: &'static str, mut params: Value, cx: &mut Context<Self>) {
         self.notice.clear();
+        if matches!(method, "connect_device" | "disconnect_device") {
+            self.link_error.clear();
+        }
         if !matches!(method, "get_diagnostics" | "set_settings" | "spatial_test") {
             params["address"] = self.device()["address"].clone()
         }
@@ -772,6 +860,7 @@ impl Shell {
         cx.notify()
     }
     fn metrics(&mut self) {
+        self.product.metrics();
         if self.opts.bench && !self.frames.is_empty() {
             self.frames.sort_by(f32::total_cmp);
             let percentile =

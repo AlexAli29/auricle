@@ -1,92 +1,72 @@
-# Product artwork · M6/M7
+# Иллюстрации устройств
 
-**Implemented.** The GPUI scene uses original procedural geometry, packaged as
-transparent WebP atlases for five earbud shapes and one over-ear image.
-Source and renders are MIT-licensed with Auricle.
-No third-party meshes, image cutouts or brand artwork are embedded. The general
-dimensions follow [Apple's size specifications](https://www.apple.com/airpods-pro/specs/).
-The shape, optical materials, positions of vents and sockets are approximations.
-The [catalogue](../../internal/airpods/models.json) selects a shape independently
-of custom names. Generations and revisions with similar shells share artwork.
+Auricle — независимое неофициальное приложение. Apple не участвует в разработке. Изображения, геометрия, освещение и постановка движения созданы для Auricle. В поставке нет видео из iOS, текстур из прошивок или моделей Apple.
 
-| Artwork | Products | Seat offset in renderer units |
+## Просмотр
+
+Из корня выполните `make studio`. Сборка с профилем simulation открывает страницу устройства с вращением Pro 3. Можно сразу выбрать модель, например `make studio MODEL=max-2 FINISH=orange`. Локальные данные симулятора изолированы от демона, профилей и истории. Обычная сборка не принимает эти флаги.
+
+| Клавиша | Действие |
+|---|---|
+| ↑ / ↓ | Предыдущая или следующая модель |
+| Пробел, ← / → | Пауза, шаг на 1/60 секунды назад или вперёд |
+| F | Следующий вариант кейса или цвета, затем нейтральный вид |
+| S | Посмотреть Max в Smart Case |
+| M | Включить или выключить уменьшение движения |
+| Enter, C, E | Смоделировать успех, отмену или ошибку |
+| R | Вернуться к началу вращения |
+| Ctrl+7 | Выбор устройства и независимых событий |
+| Ctrl+1 | Вернуться к карточке |
+
+В обычном клиенте точный кейс и цвет задаются в «Настройках» для выбранного адреса. Изменение этого параметра не отправляет команду устройству. Без выбора Max показаны в нейтральной серой гамме. У AirPods 1/2 не показываем индикатор неизвестного кейса.
+
+## Каталог
+
+Основа выбора — [каталог Auricle](../../internal/airpods/models.json). Сначала используется model_id, затем номер самого устройства, затем известное название модели. Произвольное имя пользователя не выбирает цвет и разъём. Для списка Bluetooth ID и ограничений поддержки см. [возможности](DEVICE_CAPABILITIES.md). Номера кейсов взяты из [каталога Apple](https://support.apple.com/en-us/109525).
+
+| model_id | Геометрия | Варианты и видимые детали |
 |---|---|---|
-| classic | AirPods 1 and 2 | 9.40 |
-| open3 | AirPods 3 | 14.1 |
-| open | Both AirPods 4 and both AirPods 5 variants | 13.0 |
-| pro | AirPods Pro 1 and both Pro 2 variants | 16.4 |
-| pro3 | AirPods Pro 3 | 16.95 |
-| max | AirPods Max 1 and 2 | Single headset, silver finish |
+| airpods-1, airpods-2 | classic | A1602 с внутренним индикатором или A1938 с передним, длинные ножки, металлический торец |
+| airpods-3 | open3 | A2897 Lightning и A2566 MagSafe с одинаковой внешностью, совмещённая сетка и датчик |
+| airpods-4, airpods-4-anc | open | A3058 и A3059, только второй с динамиком |
+| airpods-5, airpods-5-wireless | open | A3530 и A3529, только второй с динамиком. Внешняя форма общая с 4, совместимость кейсов не подразумевается |
+| pro-1 | pro | A2190 и A2190-MagSafe, Lightning без петли, собственная маска вентиляции |
+| pro-2, pro-2-usbc | pro | A2700 Lightning и A2968 USB-C, динамик и боковая петля |
+| pro-3 | pro3 | A3122, собственная форма насадок, посадка, сенсор и ложементы |
+| max-1 | max, smart | Lightning. silver, space-gray, sky-blue, pink, green |
+| max-1-usbc, max-2 | max, smart | USB-C. midnight, starlight, blue, purple, orange |
 
-![Six artwork families in the desktop simulator](media/models.png)
+Геометрия аппроксимирует видимые детали. Малые отверстия, кнопка, разъём и петля заданы масками материала на поверхности. Внутренней конструкции, микропечати и точного спектрального измерения оттенков нет. Для Max датчик чехла демоном не подтверждён. Smart Case доступен для ручного просмотра. Батарея у Max одна.
 
-The Max render uses a single three-quarter view. Both cups pivot toward the
-listener at the arm attachments before the entire headset turns. The near cup
-shows its aluminium exterior and crown, the far cup its cushion and driver
-mesh. The Max has no case or extraction animation. The front and side views
-in [Apple’s Max specifications](https://www.apple.com/airpods-max/specs/)
-and [the AirPods guide](https://support.apple.com/guide/airpods/which-airpods-do-i-have-dev1ffaae000/web)
-serve as visual references.
+![Модели в симуляторе](media/models.png)
 
-The open profiles have recessed grilles. The [long-stem pair](https://support.apple.com/en-us/111856)
-uses an offset stem with a curved neck, a tapered housing, a recessed mesh
-and a polished contact ring. The exposed views show the left ear in profile
-and the right grille head-on, following [Apple’s product views](https://www.apple.com/newsroom/2019/03/airpods-the-worlds-most-popular-wireless-headphones-are-getting-even-better/).
-The charging channels flare to clear the bend. [AirPods 3](https://support.apple.com/en-us/111863) have a
-microphone in the side recess, and [AirPods 4](https://support.apple.com/en-us/121203)
-and [AirPods 5](https://www.apple.com/airpods-5/specs/) have a curved upper
-vent and two separate contacts. The profiles use normalized dimensions.
-Only Pro 3 uses the original millimetre scale.
+## От события к сцене
 
-## Renderer
+BlueZ управляет сопряжением. Устройство с активным транспортом, ещё без пары и с подтверждённым Bluetooth ID может появиться в отдельном массиве [introductions](../IPC.md). Эти наблюдения не попадают в список управляемых устройств. Если идентификатор появляется позднее, ранней фазы может не быть. Доступ к уже сопряжённому устройству начинается при обычном `connecting`. Первое состояние `connected` сразу открывает управление. Открытие знакомого кейса, смена заряда и повторные пакеты не начинают показ заново.
 
-From the repository root, with a C++17 compiler, OpenMP and libwebp headers:
+Включаемая пользователем [панель подключения](DESKTOP.md) использует тот же вид. В обычном режиме положение крышки отсутствует в телеметрии. В этом случае после подключения видна пара без кейса. Данные об ушах, доступности батареи и соединении не подменяют показания крышки. Место вставленного наушника определяется только по разрешённым физическим сторонам. При совпадении двух актуальных уровней, ношения и зарядки кольца объединяются.
 
-```sh
-g++ -std=c++17 -Wall -Wextra -O3 -fopenmp scripts/render-product.cpp -lwebp -o /tmp/auricle-render
-/tmp/auricle-render
-```
+Цикл 7,2 с — авторский. Открытый кейс поворачивается вокруг вертикали, при показе задней стороны становится видна нижняя грань. Вкладыши поднимаются из гнёзд, расходятся, поворачиваются вокруг собственных осей и возвращаются. У Max поворачивается вся гарнитура. Время вычисляется из монотонных часов без счётчика кадров. Переход к фактическому состоянию начинается с текущей позы. При уменьшении движения вращение не запускается.
 
-An optional first argument changes the output directory. Density defaults to eight
-pixels per unit and supersampling to three per axis. The offline renderer traces
-signed distance fields with an orthographic camera, soft-box
-reflections, ambient occlusion and separate depth layers for the lips of the
-charging wells and the rotating lid. The hinge pivots through 108 degrees.
-The shell follows an oblique acoustic axis. An asymmetric blend carries the
-outside curve into the stem while preserving an undercut on the inside.
-On Pro models, the silicone skirt has a rolled edge and a recessed bore. The microphone
-mesh, sensor, charging contacts and letter markings rotate with each ear.
-The case openings and lid masks share the seated ear's axes and offset.
+## Сборка графики
 
-Tiles extend 12 units above the ear origin. Long stems use 44-unit tiles
-with 32 units below the origin. All other earbuds use 36-unit tiles with
-24 units below. Keep the sizes and seat offsets synchronized with
-`Layout` and the stage in `desktop/src/product.rs`. The renderer
-rejects a tile if coverage reaches its border. For each side, frames 6–11
-show the exposed ear. The renderer checks that the acoustic axis stays
-within 60 degrees of the camera direction in those views. The turn in
-`Model::local` is a world-to-object transform, so its yaw becomes more
-negative as the tips turn toward the viewer.
+Рендерер на Rust строит прямую проекцию, вычисляет перекрытия по глубине, интерполирует нормали и затенение, вычисляет отражения студийных источников и маски материалов в локальных координатах. Цвет рассчитывается в экранных значениях с мягким ограничением яркости. Это приближение студийного света. GPUI получает BGRA с прямой альфой. В работе одна модель, один ожидаемый результат и текущая текстура. Память буферов используется повторно. Скрытые страницы не производят новые кадры. Blender, Python и сетевое подключение для показа не нужны.
 
-The client uses GPUI's cached async image loader and clipped GPU sprites.
-Case tiles are 66 × 36 units (body, front, shadow). The lid has 30 orientations
-plus 10 foreground masks in a 4 × 10 grid at 75% density. The ear atlas has
-12 orientations on each side in a 4 × 6 grid. Each loaded earbud set uses about
-21 MiB (25 MiB for the long stems) of decoded RGBA before GPU storage and cache overhead. This approach avoids a
-second real-time renderer, an additional runtime graphics backend and idle
-redraws. The viewing angle is fixed and angular highlights are quantized.
-It does not support freely orbiting the device, full scene interreflections
-or continuous mesh collision checks.
+Для изменения геометрии потребуются C++17 с OpenMP и Python с NumPy, scikit-image и fast-simplification. Генератор семплирует поля расстояний, извлекает поверхность методом marching cubes, уменьшает число треугольников и снова проецирует вершины на поверхность. Встроенный формат AUR1 использует little-endian. Два u32 задают числа вершин и треугольников в каждой части. Затем идут вершины по 14 байт (шесть i16 для позиции и нормали, по байту для затенения и материала) и тройки индексов u16. Последовательность частей — корпус, крышка, вкладыш либо одна гарнитура.
 
-## Presentation
+~~~sh
+python scripts/bake-product.py
+python scripts/product-stills.py
+make icons
+make check-desktop
+make desktop-sim
+python scripts/verify-desktop.py --models --video
+python scripts/verify-studio.py --video --events
+cargo run --manifest-path desktop/Cargo.toml --locked --release --example product -- build/proof pro-3 410 432
+~~~
 
-The caller owns timing, springs and reduced motion. Each ear travels vertically
-before moving outwards, then turns further and lifts when worn. The LED is
-a UI status cue (none, amber or green). A large neutral pair without the case
-is available for uncertain placement. Never derive physical left/right or lid
-state from the artwork.
+Последняя команда создаёт один полный цикл с 60 отсчётами в секунду и проверяет пустые, повторяющиеся и обрезанные кадры. Это измерение рендерера отдельно от окна. Для отдельных профилей достаточно `python scripts/bake-product.py pro3 max`. Скрипт статических кадров требует ImageMagick 7, иконки — также librsvg. Обновлённые сетки, рисунки для GTK и лендинга хранятся в репозитории. Исходная векторная иконка находится в [data/icons](../../data/icons/dev.auricle.Auricle.svg).
 
-Checked [the assembled scene](media/pods.png), [the exposed pair](media/long.png)
-and the [opening and extraction sequence](media/motion.mp4) in GPUI. The Rust
-trajectory test samples the stem clearance and vertical bounds at 101 positions
-with three wear values. Physical monitor transitions remain unverified.
+## Визуальные ориентиры
+
+Сопоставлялись [карточка Pro](https://support.apple.com/en-us/104989), [карточка Max](https://support.apple.com/en-us/108364), [AirPods 2](https://support.apple.com/en-us/111856), [3](https://support.apple.com/en-us/111863), [4](https://support.apple.com/en-us/121203), [5](https://www.apple.com/airpods-5/specs/), [Pro 1](https://support.apple.com/en-us/111861), [Pro 2](https://support.apple.com/en-us/111834), [Pro 3](https://www.apple.com/airpods-pro/specs/), [Max Lightning](https://support.apple.com/en-us/111858), [Max USB-C](https://support.apple.com/en-us/121205), [Max 2](https://www.apple.com/airpods-max/specs/) и [Smart Case](https://www.apple.com/newsroom/2020/12/apple-introduces-airpods-max-the-magic-of-airpods-in-a-stunning-over-ear-design/). Это статические ориентиры. Движение изучалось по демонстрациям [MagicPods Linux](https://magicpods.app/blog/post-13/) и [AirPodsDesktop](https://github.com/SpriteOvO/AirPodsDesktop). Тайминг iOS не измерялся.

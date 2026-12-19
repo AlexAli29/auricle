@@ -1,6 +1,16 @@
+<img src="data/icons/dev.auricle.Auricle.svg" width="76" alt="">
+
 # Auricle
 
-## Auricle 2.0
+**Auricle is an unofficial, open-source Linux app.** Apple does not develop, sponsor or endorse it. AirPods is a trademark of Apple Inc.
+
+[![Pro 3 in the Auricle connection panel, simulated data](docs/auricle-v2/media/pairing.png)](docs/auricle-v2/media/pairing.mp4)
+
+[Watch the connection panel](docs/auricle-v2/media/pairing.mp4) · [See the model gallery](docs/auricle-v2/PRODUCT.md)
+
+Run `make studio` from the repository root to preview the 3D pairing animation without hardware. Use ↑/↓ to change models, Space to pause, ←/→ to step through the turn, F for case or color, S for Smart Case, Enter to connect in the simulator and R to restart. Ctrl+7 opens the event controls. Linux handles Bluetooth pairing. Auricle can display the waiting phase when BlueZ reports the transport before the pair is complete.
+
+## Auricle 2.1
 
 The native Rust client uses GPUI on Linux. It shares the per-user Go daemon
 and existing settings with the GTK client. Experimental features include
@@ -43,14 +53,10 @@ before deployment. See [packaging details](docs/auricle-v2/INSTALL.md).
 
 **A polished AirPods experience for the Linux desktop.**
 
-Auricle gives AirPods-family earbuds the first-party treatment GNOME never
-shipped: live battery for both buds and the case, one-click listening-mode
+Auricle provides live battery for both earbuds and the case, one-click listening-mode
 (noise control) switching, in-ear detection that pauses and resumes your
 music, connect/disconnect from a tray icon or a clean GTK4 window, desktop
 notifications, and diagnostics that actually explain what's wrong.
-
-*Auricle is an independent open-source project. It is not affiliated with or
-endorsed by Apple; "AirPods" is used only to describe compatibility.*
 
 | | |
 |---|---|

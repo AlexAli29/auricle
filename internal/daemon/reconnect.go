@@ -77,7 +77,7 @@ func (d *Daemon) changeConnection(ctx context.Context, key string, rt *deviceRun
 	}
 	if err != nil && ctx.Err() != context.Canceled {
 		d.log.Warn("connection call failed", "address", key, "connect", connect, "err", err)
-		d.server.Broadcast("error", map[string]string{"message": err.Error()})
+		d.server.Broadcast("error", map[string]string{"address": key, "message": err.Error()})
 	}
 	d.mu.Lock()
 	if d.devices[key] == rt && connect {

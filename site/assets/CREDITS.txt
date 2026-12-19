@@ -5,4 +5,5 @@ Russian and English narration — synthetic voice F2, Supertone Supertonic 3, ht
 Binaural sequence — MIT KEMAR normal pinna measurements processed with libmysofa and the Auricle HRIR generator.
 Adwaita Sans — SIL Open Font License 1.1, included in OFL.txt.
 Distribution and GitHub marks — Simple Icons (CC0 1.0), https://simpleicons.org/
-Marks belong to their respective owners. Auricle is independent of Apple.
+Marks belong to their respective owners. Auricle is an unofficial product independent of Apple.
+Auricle mark and original mesh designs — Auricle (MIT).

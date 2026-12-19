@@ -15,6 +15,8 @@ const BIN: &str = env!("CARGO_BIN_EXE_auricle-desktop");
 fn simulation_never_executes_live_actions() {
     for args in [
         &["--sim", "--call", "disconnect_device"][..],
+        &["--studio", "--call", "disconnect_device"],
+        &["--record", "--studio"],
         &["--call", "ping", "--demo"],
         &["--replay", "test", "--waybar"],
         &["--record", "--sim"],
@@ -93,12 +95,22 @@ fn production_has_no_fixture_modes() {
     assert!(help.status.success());
     let help = String::from_utf8(help.stdout).unwrap();
     assert!(help.contains("--page pods|spatial|heart|profiles|tune|check]"));
-    for name in ["--sim", "--demo", "--model", "--replay", "Simulator"] {
+    for name in [
+        "--sim",
+        "--demo",
+        "--model",
+        "--replay",
+        "--studio",
+        "--finish",
+        "Simulator",
+    ] {
         assert!(!help.contains(name));
     }
     for args in [
         &["--sim"][..],
         &["--demo"],
+        &["--studio"],
+        &["--finish", "orange"],
         &["--replay", "test"],
         &["--model", "max-2"],
         &["--page", "sim"],
@@ -137,5 +149,29 @@ fn demo_is_separate_from_the_test_panel_and_replay() {
             "--demo cannot replay"
         };
         assert!(String::from_utf8_lossy(&out.stderr).contains(expected));
+    }
+}
+
+#[cfg(feature = "simulator")]
+#[test]
+fn invalid_product_previews_fail_before_opening_a_window() {
+    for args in [
+        &["--studio", "--model", "max-2", "--finish", "silver"][..],
+        &["--studio", "--demo"],
+        &["--studio", "--replay", "missing"],
+        &["--finish", "orange"],
+    ] {
+        let output = Command::new(BIN)
+            .args(args)
+            .env_remove("WAYLAND_DISPLAY")
+            .env_remove("DISPLAY")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success()
+                && (stderr.contains("unknown finish") || stderr.contains("simulator source")),
+            "{stderr}"
+        );
     }
 }

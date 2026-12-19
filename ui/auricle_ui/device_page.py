@@ -15,7 +15,7 @@ gi.require_version("Pango", "1.0")
 from gi.repository import Adw, GLib, Gtk, Pango
 
 from .client import AuricleClient
-from .device_art import DeviceArt, _SpriteSet, variant_for
+from .device_art import DeviceArt, _SpriteSet, profile_for, variant_for
 from .widgets import BatteryCell, SegmentedControl
 
 if TYPE_CHECKING:
@@ -76,7 +76,7 @@ class DevicePage(Gtk.Box):
         self._client = client
         self._window = window
         self._address: str | None = None
-        self._badge_variant: str | None = None
+        self._badge_variant: tuple[str, str] | None = None
         # Optimistic noise selection: hold the user's choice against state
         # events generated before the daemon applied it (ear/battery events
         # are frequent), otherwise the thumb visibly snaps back and forth.
@@ -328,10 +328,11 @@ class DevicePage(Gtk.Box):
         """Place the device photos inside the battery rings."""
         variant = variant_for(device.get("model_kind", ""),
                               device.get("model", ""))
-        if variant == self._badge_variant:
+        profile = profile_for(device)
+        if (variant, profile) == self._badge_variant:
             return
-        self._badge_variant = variant
-        sprites = _SpriteSet.load(variant)
+        self._badge_variant = (variant, profile)
+        sprites = _SpriteSet.load(variant, profile)
         if sprites is None or sprites.device is not None:
             # No photo set (or a single-image device like headphones):
             # keep the rings clean.

@@ -46,10 +46,19 @@ const (
 
 // --- State payloads ---
 
+// Introduction is a transport observation only. It cannot be used as a
+// paired device for commands, sensor data, history or automatic profiles.
+type Introduction struct {
+	Address string `json:"address"`
+	ModelID string `json:"model_id"`
+	Name    string `json:"name"`
+}
+
 // FullState is the root object of the "state" event and get_state result.
 type FullState struct {
-	DaemonVersion string        `json:"daemon_version"`
-	Devices       []DeviceState `json:"devices"`
+	Introductions []Introduction `json:"introductions,omitempty"`
+	DaemonVersion string         `json:"daemon_version"`
+	Devices       []DeviceState  `json:"devices"`
 	// Spatial describes the binaural renderer. It sits at the top level
 	// rather than per-device because the renderer is a system-wide audio
 	// sink, not a property of one accessory.

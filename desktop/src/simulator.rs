@@ -89,6 +89,15 @@ pub fn select_model(state: &mut Value, id: &str) {
     state["devices"] = json!([d]);
 }
 
+pub fn waiting(state: &mut Value) {
+    let d = &mut state["devices"][0];
+    d["connecting"] = json!(true);
+    d["connected"] = json!(false);
+    d["aap_connected"] = json!(false);
+    d["link"] = json!("connecting");
+    d["battery"] = Value::Null;
+}
+
 pub fn change(state: &mut Value, settings: &mut Value, method: &str, p: &Value) -> Value {
     let d = &mut state["devices"][0];
     let k = p["key"].as_str().unwrap_or_default();

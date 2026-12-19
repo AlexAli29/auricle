@@ -80,3 +80,14 @@ func TestModeGatesApplyToIndividualAndCycleWrites(t *testing.T) {
 		t.Fatal("rejected supported cycle")
 	}
 }
+
+func TestIntroductionNeedsAnActiveUnpairedProduct(t *testing.T) {
+	known := bluetooth.Device{Address: "aa", Connected: true, Modalias: "bluetooth:v004Cp2027d0001"}
+	paired, idle := known, known
+	paired.Paired = true
+	idle.Connected = false
+	got := introductions([]bluetooth.Device{paired, idle, {Address: "cc", Connected: true, Alias: "AirPods Pro 3"}, known})
+	if len(got) != 1 || got[0].Address != "AA" || got[0].ModelID != "pro-3" {
+		t.Fatalf("unexpected introductions %+v", got)
+	}
+}

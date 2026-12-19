@@ -338,6 +338,36 @@ impl Shell {
                     cx,
                 )),
         );
+        let model = auricle_desktop::studio::Model::for_device(&self.overview_device());
+        if !model.options().is_empty()
+            && let Some(address) = self.device()["address"].as_str().map(str::to_owned)
+        {
+            let selected = model.finish;
+            let label = if selected.is_empty() {
+                self.tr("Unspecified", "Не указан")
+            } else {
+                selected
+            };
+            let next = model
+                .options()
+                .iter()
+                .position(|s| *s == selected)
+                .map_or(0, |i| i + 1);
+            page = page.child(p.group().child(p.item(
+                if model.art == "max" {
+                    self.tr("Headphone color", "Цвет наушников")
+                } else {
+                    self.tr("Charging case", "Зарядный кейс")
+                },
+                button("appearance", format!("{label}  ›"), p, false).on_click(cx.listener(
+                    move |s, _, _, cx| {
+                        s.prefs["finishes"][&address] = json!(model.options().get(next));
+                        s.save(Job::Preferences(s.prefs.clone()));
+                        cx.notify();
+                    },
+                )),
+            )));
+        }
         if self.prefs["hud"] == true {
             let mut outputs = Segments::new("displays");
             let list = cx.displays();
@@ -599,7 +629,7 @@ impl Shell {
             ));
             page = page.child(p.heading("Linux")).child(group)
         }
-        page
+        page.child(self.disclaimer(p).mt(px(8.)))
     }
     pub fn load_battery(&mut self, cx: &mut Context<Self>) {
         if self.opts.simulated() || self.prefs["battery_history"] != true {

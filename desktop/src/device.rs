@@ -17,8 +17,8 @@ pub fn model(id: &str) -> Option<&'static Value> {
 
 /// Prefer stable identifiers over display names. Older snapshots have only
 /// model_kind, a product name and sometimes a hardware number.
-pub fn artwork(d: &Value) -> &'static str {
-    let entry = d["model_id"]
+pub fn identity(d: &Value) -> Option<&'static Value> {
+    d["model_id"]
         .as_str()
         .and_then(model)
         .or_else(|| {
@@ -30,8 +30,11 @@ pub fn artwork(d: &Value) -> &'static str {
                 })
             })
         })
-        .or_else(|| catalog().iter().find(|m| m["name"] == d["model"]));
-    if let Some(art) = entry.and_then(|m| m["art"].as_str()) {
+        .or_else(|| catalog().iter().find(|m| m["name"] == d["model"]))
+}
+
+pub fn artwork(d: &Value) -> &'static str {
+    if let Some(art) = identity(d).and_then(|m| m["art"].as_str()) {
         return art;
     }
     let name = d["model"].as_str().unwrap_or_default();

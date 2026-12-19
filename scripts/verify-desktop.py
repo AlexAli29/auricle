@@ -136,15 +136,40 @@ def model_gallery(baseline):
 
 def record(name, seconds):
     path = OUT / (name + ".mp4")
-    with subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "image2pipe",
-                           "-framerate", "30", "-vcodec", "ppm", "-i", "-",
-                           "-an", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt",
-                           "yuv420p", "-crf", "17", "-movflags", "+faststart", path],
-                          stdin=subprocess.PIPE) as writer:
+    def grab():
+        header, dimensions, limit, pixels = run("grim", "-t", "ppm", "-").split(b"\n", 3)
+        w, h = map(int, dimensions.split())
+        if header != b"P6" or limit != b"255" or len(pixels) != 3 * w * h:
+            raise ValueError("invalid RGB capture")
+        return f"{w}x{h}", pixels
+
+    size, frame = grab()
+    with subprocess.Popen(["ffmpeg", "-v", "error", "-xerror", "-y", "-f", "rawvideo",
+                           "-video_size", size, "-pixel_format", "rgb24", "-framerate", "30",
+                           "-i", "-", "-an", "-c:v", "libx264", "-threads", "2", "-preset",
+                           "veryfast", "-pix_fmt", "yuv420p", "-crf", "17",
+                           "-movflags", "+faststart", path], stdin=subprocess.PIPE) as writer:
         start = time.monotonic()
-        for i in range(seconds * 30):
-            time.sleep(max(0, start + i / 30 - time.monotonic()))
-            writer.stdin.write(run("grim", "-t", "ppm", "-"))
+        # If the compositor is late, hold the last captured frame. Never change
+        # playback speed to force a fixed number of distinct screenshots.
+        written = 0
+        grabs = 1
+        while written < seconds * 30:
+            writer.stdin.write(frame)
+            written += 1
+            time.sleep(max(0, start + written / 30 - time.monotonic()))
+            if written >= seconds * 30:
+                break
+            new_size, new_frame = grab()
+            if new_size != size:
+                raise ValueError("display resized during capture")
+            target = min(seconds * 30, round((time.monotonic() - start) * 30))
+            while written < target:
+                writer.stdin.write(frame)
+                written += 1
+            frame = new_frame
+            grabs += 1
+        print(f"{name}: {grabs} grabs for {written} frames", flush=True)
         writer.stdin.close()
         if writer.wait(timeout=10):
             raise RuntimeError("encoding failed")

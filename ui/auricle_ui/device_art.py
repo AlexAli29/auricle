@@ -1,23 +1,4 @@
-"""Model-specific device artwork with state-driven animations.
-
-Original, code-drawn artwork (no Apple assets). Rendering aims for a soft
-"product render" look rather than flat vectors: every surface is built from
-gradient fills masked to silhouette paths, with blurred speculars, ambient
-occlusion and soft shadows (GSK blur nodes) — glossy white plastic on any
-theme.
-
-Variants:
-
-* ``pro``           — compact bud, silicone ear tip, stubby stem (Pro 1/2/3)
-* ``classic_long``  — slim long stem (AirPods 1st/2nd generation)
-* ``classic_short`` — contoured head, shorter stem (3rd generation / AirPods 4)
-* ``max``           — over-ear headphones
-
-The scene reacts to live state: the case lid springs open when the case
-starts reporting, buds rise out of the case when removed, settle back when
-stowed, fade when a bud disconnects, and the whole scene dims while the
-device is disconnected.
-"""
+"""Display Auricle studio stills or user-provided artwork with GSK fallback."""
 
 from __future__ import annotations
 
@@ -64,7 +45,8 @@ _BUD_GAP = 34.0    # half-distance between the two buds
 #   case-closed.png  closed case
 #   buds-pair.png    both buds composed together         (optional)
 _SPRITE_NAMES = ("device", "bud", "bud-left", "bud-right",
-                 "case-open", "case-one", "case-closed", "buds-pair")
+                 "case-open", "case-one", "case-closed", "buds-pair",
+                 "case-left", "case-right")
 
 
 def _sprite_dirs() -> list[Path]:
@@ -95,6 +77,7 @@ class _SpriteSet:
         self.bud_right = textures.get("bud-right")
         self.case_open = textures.get("case-open")
         self.case_one = textures.get("case-one")
+        self.seated = {side: textures.get(f"case-{side}") for side in ("left", "right")}
         self.case_closed = textures.get("case-closed")
         self.buds_pair = textures.get("buds-pair")
 
@@ -117,12 +100,15 @@ class _SpriteSet:
             and self.case_closed is not None
 
     @classmethod
-    def load(cls, variant: str) -> "_SpriteSet | None":
-        if variant in cls._cache:
-            return cls._cache[variant]
+    def load(cls, variant: str, profile: str = "") -> "_SpriteSet | None":
+        key = f"{variant}:{profile}"
+        if key in cls._cache:
+            return cls._cache[key]
         result = None
-        for base in _sprite_dirs():
-            vdir = base / variant
+        folders = [base / variant for base in _sprite_dirs()]
+        if profile:
+            folders.append(Path(__file__).parent / "products" / profile)
+        for vdir in folders:
             if not vdir.is_dir():
                 continue
             try:
@@ -143,8 +129,20 @@ class _SpriteSet:
                 log.warning("incomplete sprite set in %s", vdir)
             except Exception:
                 log.exception("failed to load sprite set in %s", vdir)
-        cls._cache[variant] = result
+        cls._cache[key] = result
         return result
+
+
+def profile_for(device: dict) -> str:
+    """Choose an installed directory only from trusted catalogue identifiers."""
+    ident = device.get("model_id") or ""
+    return {
+        "airpods-1": "classic", "airpods-2": "classic", "airpods-3": "open3",
+        "airpods-4": "open", "airpods-4-anc": "open", "airpods-5": "open",
+        "airpods-5-wireless": "open", "pro-1": "pro1", "pro-2": "pro",
+        "pro-2-usbc": "pro", "pro-3": "pro3", "max-1": "max",
+        "max-1-usbc": "max", "max-2": "max",
+    }.get(ident, "")
 
 
 def variant_for(model_kind: str, model_name: str) -> str:
@@ -307,6 +305,7 @@ class DeviceArt(Gtk.Widget):
         super().__init__()
         self._height = height
         self._variant = "pro"
+        self._profile = ""
         self._dimmed = True
 
         # Animated parameters (0..1 unless noted).
@@ -338,11 +337,12 @@ class DeviceArt(Gtk.Widget):
 
     # -- public API ---------------------------------------------------------
 
-    def set_model(self, model_kind: str, model_name: str) -> None:
+    def set_model(self, model_kind: str, model_name: str, profile: str = "") -> None:
         variant = variant_for(model_kind, model_name)
-        if variant != self._variant:
+        if variant != self._variant or profile != self._profile:
+            self._profile = profile
             self._variant = variant
-            self._sprites = _SpriteSet.load(variant)
+            self._sprites = _SpriteSet.load(variant, profile)
             # Never crossfade across a sprite-set swap: the outgoing state
             # would be drawn with textures the new set may not have.
             anim = self._animations.pop("statemix", None)
@@ -359,13 +359,15 @@ class DeviceArt(Gtk.Widget):
 
     def update_state(self, device: dict) -> None:
         """Drive the scene from a device dict (see docs/IPC.md)."""
-        self.set_model(device.get("model_kind", ""), device.get("model", ""))
+        self.set_model(device.get("model_kind", ""), device.get("model", ""), profile_for(device))
         connected = bool(device.get("connected"))
         self.set_dimmed(not connected)
 
         ear = device.get("ear") or {}
-        placements = (ear.get("primary", "unknown"),
-                      ear.get("secondary", "unknown"))
+        if "left" in ear or "right" in ear:
+            placements = (ear.get("left", "unknown"), ear.get("right", "unknown"))
+        else:
+            placements = (ear.get("primary", "unknown"), ear.get("secondary", "unknown"))
         battery = device.get("battery") or {}
         case = battery.get("case") or {}
         case_present = bool(case.get("present")) and connected
@@ -376,15 +378,13 @@ class DeviceArt(Gtk.Widget):
         self._worn_side = device.get("worn_side") or None
         self._side_in_case = device.get("stowed_side") or None
 
-        any_in_case = "in_case" in placements
         if self._variant != "max":
-            # Lid: open while the case reports or a bud sits inside it.
-            lid_open = connected and (case_present or any_in_case)
+            lid_open = connected and device.get("lid") == "open"
             self._animate("lid", self._lid, 1.0 if lid_open else 0.0,
                           self._set_lid, spring=True)
 
             # Case fades out when it is irrelevant (nothing to show).
-            case_shown = not connected or case_present or any_in_case
+            case_shown = connected and device.get("lid") in ("closed", "open")
             self._animate("case", self._case_vis, 1.0 if case_shown else 0.0,
                           self._set_case_vis)
 
@@ -405,26 +405,26 @@ class DeviceArt(Gtk.Widget):
         self._placements = placements
         self._case_present = case_present
 
-        # Photo state machine target. A bud reported "disconnected" has gone
-        # to sleep, which in practice means it is sitting in a shut case —
-        # so it counts as stowed, not as missing.
+        # Neither an absent radio nor an unreported lid means a closed case.
         n_worn = sum(p in ("in_ear", "out_of_ear") for p in placements)
-        n_stowed = sum(p in ("in_case", "disconnected") for p in placements)
-        self._worn_count = n_worn
+        n_stowed = placements.count("in_case")
         sprites = self._sprites
+        self._worn_count = n_worn
         if sprites is not None and sprites.device is not None:
             photo = "device"
-        elif not connected:
-            photo = "closed"
-        elif (n_worn == 1 and n_stowed >= 1
-              and sprites is not None and sprites.case_one is not None):
-            photo = "mixed"
-        elif n_worn:
+        elif not connected or device.get("lid") not in ("open", "closed"):
             photo = "active"
-        elif n_stowed or case_present:
-            photo = "stowed"
+            self._worn_count = 1 if connected and n_worn == 1 and self._worn_side else 2
+        elif n_stowed == 2:
+            photo = "closed" if device["lid"] == "closed" else "stowed"
+        elif (n_worn == 1 and n_stowed == 1 and self._side_in_case and self._worn_side
+              and sprites is not None and (sprites.case_one is not None
+                                           or sprites.seated.get(self._side_in_case))):
+            photo = "mixed"
         else:
-            photo = "closed"
+            photo = "active"
+            if not self._worn_side:
+                self._worn_count = 2
         if photo != self._photo_state:
             self._photo_prev = self._photo_state
             self._photo_state = photo
@@ -592,25 +592,21 @@ class DeviceArt(Gtk.Widget):
             sh.ground_shadow(cx, 143.0, 56.0, 0.8)
             self._draw_texture_fit(sh, sprites.case_open, cx, 74.0, 136.0)
         elif state == "mixed":
-            if sprites.case_one is None or sprites.bud_for(-1)[0] is None:
+            worn_side = self._worn_side
+            stowed_side = self._side_in_case
+            case = sprites.seated.get(stowed_side)
+            mirror = case is None and stowed_side == "right"
+            case = case or sprites.case_one
+            if case is None or not worn_side:
                 return
-            # One bud out: the case (holding the other bud) sits on the
-            # right, the free bud floats to its left. case-one.png is
-            # authored with the LEFT bud inside, so mirror it when the right
-            # bud is the stowed one, and float whichever side is awake.
-            # Never invent a side: with attribution unknown, keep the
-            # previous pairing rather than guessing the opposite bud.
-            worn_side = self._worn_side or "left"
-            stowed_side = self._side_in_case or (
-                "right" if worn_side == "left" else "left")
             rise = max(self._lift)
             dy = _mix(20.0, 0.0, rise)
-            sh.ground_shadow(cx + 34.0, 143.0, 46.0, 0.75)
-            self._draw_texture_fit(sh, sprites.case_one, cx + 34.0, 76.0,
-                                   128.0, mirror=stowed_side == "right")
+            sh.ground_shadow(cx + 52.0, 143.0, 46.0, 0.75)
+            self._draw_texture_fit(sh, case, cx + 52.0, 76.0,
+                                   128.0, mirror=mirror)
             tex, mirror = sprites.bud_for(1 if worn_side == "right" else -1)
-            sh.ground_shadow(cx - 72.0, 139.0, 20.0, 0.5)
-            self._draw_texture_fit(sh, tex, cx - 72.0, 72.0 + dy, 104.0,
+            sh.ground_shadow(cx - 88.0, 139.0, 20.0, 0.5)
+            self._draw_texture_fit(sh, tex, cx - 88.0, 72.0 + dy, 104.0,
                                    mirror=mirror)
         else:  # active — floating buds
             if sprites.bud_for(-1)[0] is None:
@@ -625,7 +621,8 @@ class DeviceArt(Gtk.Widget):
                     return
                 for side in (-1, 1):
                     tex, mirror = sprites.bud_for(side)
-                    x = cx + side * 36.0
+                    spacing = max(36.0, 56 * tex.get_width() / tex.get_height() + 7)
+                    x = cx + side * spacing
                     sh.ground_shadow(x, 138.0, 22.0, 0.5)
                     self._draw_texture_fit(sh, tex, x, 72.0 + dy, 112.0,
                                            mirror=mirror)

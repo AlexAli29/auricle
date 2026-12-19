@@ -33,7 +33,7 @@ Fetch `get_settings` separately on each connection.
 |---|---|
 | `state` | FullState on connection and when a new snapshot differs |
 | `settings` | Settings after a successful preference update |
-| `error` | Object with `message` when an asynchronous connection request fails |
+| `error` | Asynchronous connection failure with `message` and the affected `address`. Older daemons omit the address. |
 | `head` | Motion only. Includes `address`, per-device `seq`, shared `sensor_seq`, six raw `axes`, hex `raw`, `yaw_rate`, `interval_ms`, `queue_ms`, `pitch`, `roll`, `yaw`, `still` and `calibrated`. Only trust signed yaw on fresh calibrated samples. The sensor can stream independently of the toggle. |
 | `heart_rate` | Private to the socket owning a workout. Includes `address`, `bpm`, `quality` and host Unix `timestamp_ms`. No BPM in shared state. |
 
@@ -84,7 +84,7 @@ identifies the service build independently of the desktop version.
 
 ```json
 {
-  "daemon_version": "2.0.0",
+  "daemon_version": "2.1.0",
   "devices": [{
     "address": "AA:BB:CC:DD:EE:FF",
     "name": "Earbuds",
@@ -124,8 +124,15 @@ identifies the service build independently of the desktop version.
 ```
 
 - `connected` describes BlueZ. `aap_connected` indicates a responsive
-  accessory channel. Only paired, recognized devices appear. Optional
+  accessory channel. Only paired, recognized devices appear in `devices`. Optional
   `firmware` and `model_number` come from accessory metadata.
+- Optional top-level `introductions` lists active, unpaired BlueZ transports
+  with an exact AirPods product ID. Each entry contains `address`, `model_id`
+  and the catalogue `name`. These observations are for presentation only.
+  Their presence does not confirm a pairing request or authorize commands.
+  Their disappearance does not indicate success. Only a paired, connected
+  entry in `devices` confirms a usable link. BlueZ may skip this intermediate
+  state. The daemon does not start pairing or discovery to obtain it.
 - Battery `level` is −1 when unknown. Zero is valid. Render absent components
   as stale and ignore their charging indicators.
 - Placement values are `in_ear`, `out_of_ear`, `in_case`, `disconnected` and

@@ -198,6 +198,18 @@ esac
 		return raw
 	}
 	eventually(t, func() bool { return devices() == "{}" })
+	// An active but unpaired transport may launch the HUD only. The paired
+	// snapshot must promote it in place without launching another window.
+	intro := &ipc.FullState{Introductions: []ipc.Introduction{{Address: address, ModelID: "pro-3", Name: "AirPods Pro 3"}}}
+	snapshot.Store(intro)
+	eventually(t, func() bool {
+		server.Broadcast("state", intro)
+		data, _ := os.ReadFile(filepath.Join(dir, "launch"))
+		return string(data) == "--hud --device "+address+"\n"
+	})
+	if devices() != "{}" {
+		t.Fatal("unpaired transport exposed to D-Bus controls")
+	}
 	d := ipc.DeviceState{Address: address, Paired: true, Connected: true, AAPConnected: true,
 		Capabilities: ipc.Capabilities{NoiseControl: true}}
 	d.Battery.Left = ipc.ComponentBattery{Present: true, Level: 71}
@@ -307,5 +319,18 @@ func TestDaemonRecovery(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatal("stale state retained after EOF")
 		}
+	}
+}
+
+func TestIntroductionHasNoControlSurface(t *testing.T) {
+	fs := ipc.FullState{Introductions: []ipc.Introduction{{Address: address, ModelID: "pro-3"}, {Address: "--sim", ModelID: "pro-3"}}}
+	shown := visible(fs)
+	if len(shown) != 1 || !shown[address].Connecting || len(pairedOnly(shown)) != 0 {
+		t.Fatalf("unexpected snapshot %+v", shown)
+	}
+	fs.Devices = []ipc.DeviceState{{Address: address, Paired: true, Connected: true}}
+	shown = visible(fs)
+	if len(shown) != 1 || !pairedOnly(shown)[address].Connected {
+		t.Fatalf("missing paired state %+v", shown)
 	}
 }

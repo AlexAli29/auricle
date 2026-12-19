@@ -913,17 +913,43 @@ func (d *Daemon) refreshTray() {
 	d.tray.Update(st)
 }
 
+// BlueZ can report a transport before pairing finishes. Only advertise an
+// exact product on an active link. An alias or an LE sighting is insufficient.
+func introductions(devices []bluetooth.Device) []ipc.Introduction {
+	var result []ipc.Introduction
+	for _, dev := range devices {
+		if dev.Address == "" || dev.Paired || !dev.Connected {
+			continue
+		}
+		m, ok := airpods.Identify(dev.Modalias, "")
+		if ok && m.ID != "" {
+			result = append(result, ipc.Introduction{Address: strings.ToUpper(dev.Address), ModelID: m.ID, Name: m.Name})
+		}
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].Address < result[j].Address })
+	return result
+}
+
 // fullState builds the IPC state snapshot.
 func (d *Daemon) fullState() ipc.FullState {
 	// Gathered before taking the lock: Status may probe PATH and the
 	// filesystem for the renderer's prerequisites, and that must not happen
 	// while the daemon's main lock is held.
 	st := d.spatial.Status()
+	var active []ipc.Introduction
+	if d.bt != nil {
+		active = introductions(d.bt.Devices())
+	}
 
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	fs := ipc.FullState{DaemonVersion: branding.Version, Devices: []ipc.DeviceState{}}
 	fs.Spatial = st
+	for _, candidate := range active {
+		if d.devices[candidate.Address] == nil {
+			fs.Introductions = append(fs.Introductions, candidate)
+		}
+	}
 	for _, rt := range d.devices {
 		ear, wornSide, stowedSide := rt.placement()
 		fs.Devices = append(fs.Devices, ipc.DeviceState{

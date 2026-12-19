@@ -2,7 +2,7 @@ use super::*;
 use crate::design::*;
 use crate::segments::{SegmentIcon, Segments};
 use auricle_desktop::{
-    device::{NOISE, PARTS, Position, artwork, batteries, headset, parts, placement},
+    device::{NOISE, PARTS, Position, batteries, headset, parts, placement},
     motion::*,
 };
 
@@ -19,6 +19,7 @@ impl Shell {
         self.confirm = false;
         self.edit = None;
         self.notice.clear();
+        self.link_error.clear();
         if i == 5 {
             self.invoke("get_diagnostics", json!({}), cx)
         }
@@ -77,49 +78,6 @@ impl Shell {
         bar.bar(w, 61., &mut self.motion, p, cx)
     }
 
-    pub fn hero(&mut self, p: Palette, d: &Value, w: f32) -> AnyElement {
-        let art = artwork(d);
-        if art == "max" {
-            return product::illustration(art, w, p.dark).into_any_element();
-        }
-        let [l, r] = placement(d);
-        let left = self
-            .motion
-            .from("bud-l", 0., (l != Position::Case) as u8 as f32, OBJECT);
-        let right = self
-            .motion
-            .from("bud-r", 0., (r != Position::Case) as u8 as f32, OBJECT);
-        let wl = self
-            .motion
-            .value("wear-l", (l == Position::Worn) as u8 as f32, OBJECT);
-        let wr = self
-            .motion
-            .value("wear-r", (r == Position::Worn) as u8 as f32, OBJECT);
-        let open = match d["lid"].as_str() {
-            Some("open") => true,
-            Some("closed") => false,
-            _ => {
-                return product::product(art, w, p.dark, [wl, wr], [left, right], None, None)
-                    .into_any_element();
-            }
-        };
-        if [l, r].contains(&Position::Unknown) {
-            return product::illustration(art, w, p.dark).into_any_element();
-        }
-        let lid = self.motion.from("lid", 0., open as u8 as f32, OBJECT);
-        let case = batteries(d, true)[2];
-        product::product(
-            art,
-            w,
-            p.dark,
-            [wl, wr],
-            [left, right],
-            Some(lid),
-            case.level.filter(|_| case.live && open).map(|v| v == 100),
-        )
-        .into_any_element()
-    }
-
     pub fn battery_row(&mut self, p: Palette, d: &Value, w: f32) -> Div {
         let small = w < 450.;
         let single = headset(d);
@@ -131,17 +89,20 @@ impl Shell {
             ["Left", "Right", "Case"]
         };
         let pos = placement(d);
+        let readings = batteries(d, d["connected"] == true);
+        let combined = !single
+            && pos[0] == pos[1]
+            && readings[0].live
+            && readings[1].live
+            && readings[0].level == readings[1].level
+            && readings[0].charging == readings[1].charging;
         let mut block = row().w_full().justify_around().flex_none().py(px(6.));
-        for (i, b) in batteries(d, true)
-            .into_iter()
-            .take(parts(d).len())
-            .enumerate()
-        {
+        for (i, b) in readings.into_iter().take(parts(d).len()).enumerate() {
             let target = b.level.unwrap_or(0) as f32;
-            let amount = self
-                .motion
-                .from(PARTS[i], 0., target, OBJECT)
-                .clamp(0., 100.);
+            let amount = self.motion.value(PARTS[i], target, OBJECT).clamp(0., 100.);
+            if combined && i == 1 {
+                continue;
+            }
             let color = if !b.live {
                 p.muted
             } else if target
@@ -163,7 +124,7 @@ impl Shell {
             let label = if b.level.is_none() {
                 "—".into()
             } else {
-                format!("{:.0}%", amount)
+                format!("{target:.0}%")
             };
             let sub = if !b.live && b.level.is_some() {
                 self.tr("Last seen", "Архив")
@@ -214,7 +175,11 @@ impl Shell {
                                     .gap(px(2.))
                                     .text_size(px(if small { 12. } else { 14. }))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .child(labels[i])
+                                    .child(if combined && i == 0 {
+                                        self.tr("Earbuds", "Наушники")
+                                    } else {
+                                        labels[i]
+                                    })
                                     .when(b.charging, |e| e.child(icon("bolt", 12., color))),
                             )
                             .when(!self.opts.hud, |e| {
@@ -266,19 +231,67 @@ impl Shell {
         bar.bar(w, 76., &mut self.motion, p, cx)
     }
 
+    pub fn disclaimer(&self, p: Palette) -> Div {
+        p.description(self.tr(
+            "Auricle is independent of Apple. This is an unofficial app.",
+            "Auricle — неофициальное приложение, не связанное с Apple.",
+        ))
+        .text_size(px(11.))
+        .text_center()
+    }
+    pub fn overview_device(&self) -> Value {
+        let mut d = self.device().clone();
+        if let Some(candidate) = self.state["introductions"].as_array().and_then(|list| {
+            list.iter().find(|item| {
+                if self.opts.device.is_empty() {
+                    d.is_null() && list.len() == 1
+                } else {
+                    item["address"] == self.opts.device
+                }
+            })
+        }) {
+            d = candidate.clone();
+            d["connecting"] = json!(true);
+            d["paired"] = json!(false);
+        }
+        if let Some(key) = d["address"].as_str().map(str::to_owned)
+            && let Some(finish) = self.prefs["finishes"][&key].as_str()
+        {
+            d["finish"] = json!(finish);
+        }
+        d
+    }
     fn overview(&mut self, p: Palette, w: f32, cx: &mut Context<Self>) -> Div {
-        let d = self.device().clone();
+        let mut d = self.overview_device();
         let quick = self.opts.quick;
         let hud = self.opts.hud;
+        if hud && !d.is_null() {
+            // Retain only the product identity for a cancelled introduction.
+            // Old telemetry and connection status must never survive removal.
+            if self.hud_identity["address"] != d["address"]
+                || self.hud_identity["model_id"] != d["model_id"]
+                || self.hud_identity["finish"] != d["finish"]
+            {
+                self.hud_identity = json!({
+                    "address":d["address"], "name":d["name"], "model_id":d["model_id"],
+                    "finish":d["finish"], "link":"unavailable",
+                });
+            }
+        } else if hud {
+            d = self.hud_identity.clone();
+        }
         let mut page = col()
             .w_full()
             .items_center()
             .gap(px(if hud || quick { 6. } else { 12. }));
         if d.is_null() {
+            if hud || self.sender.is_some() && self.state.is_null() {
+                return page;
+            }
             let offline = self.sender.is_none() && !self.opts.simulated();
             return page
                 .pt(px(36.))
-                .child(product::illustration("pro3", w.min(345.), p.dark))
+                .child(self.hero(p, &d, w.min(345.)))
                 .child(
                     div()
                         .text_size(px(23.))
@@ -297,6 +310,7 @@ impl Shell {
                         "Создайте пару в настройках Bluetooth.",
                     )
                 }))
+                .child(self.disclaimer(p))
                 .when(offline, |el| {
                     el.child(
                         button(
@@ -312,7 +326,12 @@ impl Shell {
                 });
         }
         let connected = d["connected"] == true;
-        let status = if d["link"] == "reconnecting" {
+        let waiting = product::waiting(&d);
+        let status = if self.opts.studio() && waiting {
+            self.tr("Pairing preview", "Предпросмотр сопряжения")
+        } else if d["paired"] == false && waiting {
+            self.tr("Waiting for Bluetooth…", "Ожидание Bluetooth…")
+        } else if d["link"] == "reconnecting" {
             self.tr("Reconnecting…", "Переподключение…")
         } else if d["link"] == "unavailable" {
             self.tr("Unavailable", "Недоступны")
@@ -350,6 +369,9 @@ impl Shell {
         } else {
             30.
         };
+        if self.opts.studio() && !hud && !quick {
+            page = page.pt(px(34.)).gap(px(20.));
+        }
         page = page.child(
             col()
                 .w_full()
@@ -369,14 +391,32 @@ impl Shell {
                         .gap(px(6.))
                         .child(div().size(px(7.)).rounded_full().bg(rgb(if connected {
                             p.green
+                        } else if waiting {
+                            p.blue
                         } else {
                             p.muted
                         })))
                         .child(p.description(status)),
                 ),
         );
-        if !quick || hud {
-            page = page.child(self.hero(p, &d, w.min(if hud { 205. } else { 410. })))
+        if !quick || hud || waiting || self.opts.studio() {
+            page = page.child(self.hero(p, &d, w.min(if hud { 260. } else { 410. })))
+        }
+        if waiting {
+            if d["paired"] == false && !hud {
+                page = page.child(
+                    p.description(self.tr(
+                        "Finish pairing in Bluetooth settings.",
+                        "Завершите сопряжение в настройках Bluetooth.",
+                    ))
+                    .text_center(),
+                );
+            }
+            #[cfg(feature = "simulator")]
+            if self.opts.studio && !hud {
+                page = page.child(self.studio_controls(&d, p, cx));
+            }
+            return page.child(self.disclaimer(p).mt(px(if hud { 0. } else { 10. })));
         }
         page = page.child(self.battery_row(p, &d, w));
         if hud || self.opts.replaying() {
@@ -524,6 +564,14 @@ impl Shell {
 
     fn key(&mut self, e: &KeyDownEvent, win: &mut Window, cx: &mut Context<Self>) {
         let key = &e.keystroke;
+        #[cfg(feature = "simulator")]
+        if self.opts.studio
+            && self.edit.is_none()
+            && !key.modifiers.control
+            && self.studio_key(&key.key, cx)
+        {
+            return;
+        }
         if let Some(value) = &mut self.edit {
             match key.key.as_str() {
                 "escape" => self.edit = None,
@@ -583,6 +631,7 @@ impl Render for Shell {
         };
         let reduced = self.prefs["reduce"] == true;
         self.motion.begin(reduced);
+        self.product.begin(win);
         let light = self
             .motion
             .value("light", if reduced { 0.35 } else { self.light }, TAB);
@@ -622,7 +671,14 @@ impl Render for Shell {
                 row()
                     .gap(px(7.))
                     .on_mouse_down(MouseButton::Left, |_, win, _| win.start_window_move())
-                    .child(icon("pods", 18., p.text))
+                    .child(
+                        div().size(px(24.)).child(
+                            img(ImageSource::Resource(Resource::Embedded(
+                                "brand.png".into(),
+                            )))
+                            .size_full(),
+                        ),
+                    )
                     .child(div().font_weight(FontWeight::SEMIBOLD).child("Auricle")),
             );
         #[cfg(feature = "simulator")]
@@ -664,6 +720,7 @@ impl Render for Shell {
                                             s.pose = Value::Null;
                                             s.audio = Value::Null;
                                             s.edit = None;
+                                            s.link_error.clear();
                                             cx.notify();
                                         }
                                     })),
@@ -685,10 +742,15 @@ impl Render for Shell {
             );
         }
         shell = shell.child(head);
-        if !panel {
+        if !(panel || self.opts.studio() && self.opts.page == 0) {
             shell = shell.child(self.bar(p, w, cx))
         }
-        if !self.notice.is_empty() && !self.opts.hud {
+        let notice = if self.notice.is_empty() {
+            &self.link_error
+        } else {
+            &self.notice
+        };
+        if !notice.is_empty() && !self.opts.hud {
             shell = shell.child(
                 row()
                     .id("notice")
@@ -698,10 +760,11 @@ impl Render for Shell {
                     .bg(rgb(p.surface))
                     .rounded(px(13.))
                     .cursor_pointer()
-                    .child(p.description(self.notice.clone()).flex_1())
+                    .child(p.description(notice.clone()).flex_1())
                     .child(icon("close", 14., p.muted))
                     .on_click(cx.listener(|s, _, _, cx| {
                         s.notice.clear();
+                        s.link_error.clear();
                         cx.notify()
                     })),
             );
@@ -721,6 +784,7 @@ impl Render for Shell {
             .motion
             .from("panel", 0., if self.closing { 0. } else { 1. }, TAB)
             .clamp(0., 1.);
+        self.product.finish(win, self.opts.bench, self.launched);
         if self.motion.active {
             win.request_animation_frame()
         }
@@ -742,6 +806,12 @@ impl Render for Shell {
                             .child(contents),
                     ),
             )
-            .opacity(t)
+            .opacity(
+                if self.product.starting() || self.opts.hud && self.hud_identity.is_null() {
+                    0.
+                } else {
+                    t
+                },
+            )
     }
 }
