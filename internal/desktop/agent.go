@@ -207,7 +207,9 @@ func Run(parent context.Context) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-bus.Context().Done():
-			if err := ctx.Err(); err != nil {
+			// The bus can stop while the parent's cancellation is still
+			// propagating to this agent's child context.
+			if err := parent.Err(); err != nil {
 				return err
 			}
 			return errors.New("session bus disconnected")

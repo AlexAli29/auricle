@@ -44,6 +44,31 @@ func TestAdaptiveRenegotiatesOnlyOnPro3(t *testing.T) {
 	}
 }
 
+func TestCancelBeforeReadDeadline(t *testing.T) {
+	for _, cancelled := range []bool{false, true} {
+		pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_NONBLOCK|unix.SOCK_SEQPACKET, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer unix.Close(pair[1])
+		client := NewClient(os.NewFile(uintptr(pair[0]), "test"), slog.Default())
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		if cancelled {
+			cancel()
+		}
+		// Reproduce the socket closing between frame delivery and the
+		// next deadline without relying on goroutine scheduling.
+		if err := client.file.Close(); err != nil {
+			t.Fatal(err)
+		}
+		err = client.Run(ctx)
+		if err == nil || errors.Is(err, context.Canceled) != cancelled {
+			t.Fatalf("cancelled=%v, got %v", cancelled, err)
+		}
+	}
+}
+
 func TestCancelPendingSession(t *testing.T) {
 	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_NONBLOCK|unix.SOCK_SEQPACKET, 0)
 	if err != nil {

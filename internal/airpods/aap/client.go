@@ -213,6 +213,10 @@ func (c *Client) Run(ctx context.Context) error {
 			timeout = 2 * time.Second
 		}
 		if err := c.file.SetReadDeadline(time.Now().Add(timeout)); err != nil {
+			// Cancellation can close the socket before Read starts.
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			return fmt.Errorf("AAP read deadline: %w", err)
 		}
 		n, err := c.file.Read(buf)
