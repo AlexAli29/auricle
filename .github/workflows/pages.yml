@@ -3,7 +3,7 @@ name: Landing page
 on:
   push:
     branches: [main]
-    paths: ['site/**', 'scripts/prepare-site.py', '.github/workflows/pages.yml']
+    paths: ['site/**', 'integrations/omarchy/**', 'scripts/omarchy.sh', 'scripts/export-omarchy.sh', 'scripts/prepare-site.py', 'ui/auricle_ui/products/**', '.github/workflows/pages.yml']
   workflow_dispatch:
 
 permissions:

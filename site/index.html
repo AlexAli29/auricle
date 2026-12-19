@@ -57,13 +57,14 @@
     <div class="field"></div>
     <div class="wrap intro">
       <div class="lead">
-        <a href="#download" class="version"><i></i><span data-en="Version">Версия</span> <span class="number">2.1.0</span><svg><use href="#next"/></svg></a>
+        <a href="#download" class="version"><i></i><span data-en="Version">Версия</span> <span class="number">2.2.0</span><svg><use href="#next"/></svg></a>
         <h1>AirPods<br><span data-en="on Linux.">на Linux.</span></h1>
         <p data-en="Check battery levels, switch noise control modes and tune spatial audio. All from your Linux desktop.">Следите за зарядом, управляйте шумоподавлением и настраивайте пространственный звук.</p>
         <div class="cta">
           <a class="button primary" href="#download"><svg><use href="#down"/></svg><span data-en="Download for Linux">Скачать для Linux</span></a>
           <button class="button glass" id="demo" aria-haspopup="dialog" aria-controls="player"><svg><use href="#play"/></svg><span data-en="Watch demo">Смотреть демо</span></button>
         </div>
+        <a class="om-link" href="#omarchy"><span data-en="Auricle plugin for Omarchy">Плагин Auricle для Omarchy</span> <span aria-hidden="true">→</span></a>
         <div class="note" data-en="Free and open source · MIT License">Бесплатно · Открытый код · Лицензия MIT</div>
         <div class="independent" data-en="Auricle is an unofficial app, independent of Apple.">Auricle — неофициальное приложение, не связанное с Apple.</div>
       </div>
@@ -106,6 +107,72 @@
       <figure class="screen"><img id="screen" src="assets/pods-ru.webp" width="930" height="1275" loading="lazy" alt="Главное окно Auricle"></figure>
     </div>
   </section>
+  <section class="wrap section" id="omarchy" aria-labelledby="om-title">
+    <div class="om-story">
+      <div class="om-intro">
+        <p class="eyebrow" data-en="Omarchy plugin">Плагин для Omarchy</p>
+        <h2 id="om-title" data-en="Your AirPods, right in the bar.">Ваши AirPods прямо в панели.</h2>
+        <p class="sub" data-en="Check both earbuds before a call. Switch to Transparency when someone stops by, then bring back noise cancellation. Your editor stays open.">Перед звонком проверьте заряд обоих наушников. Подошёл коллега? Включите прозрачность, а затем верните шумоподавление, не сворачивая редактор.</p>
+      </div>
+      <a id="om-film" href="assets/omarchy/demo-ru.mp4" aria-haspopup="dialog" aria-controls="player">
+        <img src="assets/omarchy/film.webp" width="1920" height="1080" alt="" loading="lazy" decoding="async">
+        <strong data-en="Plugin tour">Обзор плагина</strong>
+        <span class="om-watch"><svg aria-hidden="true"><use href="#play"/></svg><span data-en="Watch demo">Смотреть демо</span><span>1:00</span></span>
+      </a>
+      <figure class="om-preview">
+        <picture>
+          <source media="(max-width:600px)" srcset="assets/omarchy/ru-tokyo-night-anc-mobile.webp" width="800" height="1260">
+          <img src="assets/omarchy/ru-tokyo-night-anc.webp" alt="В панели Omarchy открыта Auricle. Левый наушник 87%, правый 92%, кейс 64%. Включено шумоподавление." width="1600" height="1260" loading="lazy" decoding="async">
+        </picture>
+        <figcaption data-en="Actual plugin on Omarchy 4.6.1 · simulated AirPods data">Плагин в Omarchy 4.6.1 · данные наушников смоделированы</figcaption>
+      </figure>
+      <div class="om-interact">
+        <div class="om-demo" hidden>
+          <div class="om-group" role="group" aria-labelledby="om-mode">
+            <p id="om-mode" data-en="Try a listening mode">Попробуйте сменить режим</p>
+            <button data-mode="anc" aria-pressed="true" data-en="Noise cancellation">Шумоподавление</button>
+            <button data-mode="transparency" aria-pressed="false" data-en="Transparency">Прозрачность</button>
+          </div>
+          <div class="om-group" role="group" aria-labelledby="om-theme">
+            <p id="om-theme" data-en="Desktop theme">Тема рабочего стола</p>
+            <button data-theme="tokyo-night" aria-pressed="true"><i></i>Tokyo Night</button>
+            <button data-theme="catppuccin-latte" aria-pressed="false"><i></i>Catppuccin Latte</button>
+          </div>
+          <p class="om-caption" role="status"></p>
+        </div>
+        <a class="button primary" href="#omarchy-install"><svg><use href="#down"/></svg><span data-en="Install for Omarchy">Установить для Omarchy</span></a>
+      </div>
+    </div>
+    <details id="omarchy-install">
+      <summary data-en="Install Auricle and the plugin">Установка Auricle и плагина</summary>
+      <div class="om-setup">
+        <div>
+          <p data-en="The plugin uses the built-in Omarchy bar and auricled 2.1 or later in the 2.x series. The desktop window can stay closed. Available controls depend on your AirPods and firmware.">Плагину нужны штатная панель Omarchy и фоновая служба auricled версии 2.1 или новее из ветки 2.x. Окно приложения можно закрыть. Набор функций зависит от модели и прошивки наушников.</p>
+          <p data-en="Already have Auricle running? Choose Plugin only. Otherwise the full bundle installs the app and user services in ~/.local and enables the widget. AppImage alone has no daemon.">Auricle уже работает? Выберите «Только плагин». Полный комплект установит приложение и службы в ~/.local и включит виджет. В AppImage нет фоновой службы.</p>
+          <a class="om-link" href="#om-guide"><span data-en="Updates and removal">Обновление и удаление</span><svg><use href="#next"/></svg></a>
+        </div>
+        <div>
+          <div class="om-group" role="group" aria-labelledby="om-bundle" hidden>
+            <p id="om-bundle" data-en="Choose a download">Выберите комплект</p>
+            <button data-bundle="x86_64" aria-pressed="true">x86_64</button>
+            <button data-bundle="aarch64" aria-pressed="false">ARM64</button>
+            <button data-bundle="plugin" aria-pressed="false" data-en="Plugin only">Только плагин</button>
+          </div>
+          <a class="download" id="om-download" href="downloads/auricle-omarchy-x86_64.tar.gz" download><svg><use href="#down"/></svg><span>Скачать для x86_64</span></a>
+          <p data-en="Review the archive, then run in your download folder.">Проверьте архив и выполните в папке загрузки.</p>
+          <div class="terminal"><code>tar -xzf auricle-omarchy-x86_64.tar.gz &amp;&amp;
+./auricle-omarchy-x86_64/install.sh install</code><button hidden aria-live="polite"></button></div>
+          <details id="om-guide">
+            <summary data-en="Manage the widget">Управление виджетом</summary>
+            <p data-en="To update, extract a fresh bundle and run the first command inside its directory. Use the other commands to disable or remove the plugin. Auricle and its settings stay installed.">Для обновления распакуйте новый архив и выполните первую команду из его каталога. Остальные команды отключают или удаляют плагин. Auricle и настройки сохранятся.</p>
+            <pre>./install.sh update
+omarchy plugin disable io.github.alexali29.auricle
+omarchy plugin remove io.github.alexali29.auricle</pre>
+          </details>
+        </div>
+      </div>
+    </details>
+  </section>
   <section class="wrap section" id="devices">
     <p class="eyebrow" data-en="Compatibility">Совместимость</p>
     <h2 data-en="Find your AirPods.">Найдите свои AirPods.</h2>
@@ -121,7 +188,7 @@
   </section>
   <section id="download" class="downloads">
     <div class="wrap section">
-      <p class="eyebrow">Auricle <span class="number">2.1.0</span></p>
+      <p class="eyebrow">Auricle <span class="number">2.2.0</span></p>
       <div class="download-head">
         <h2 data-en="Download for Linux.">Скачать для Linux.</h2>
         <div class="segment" role="group" aria-label="CPU">
@@ -159,6 +226,7 @@
   <div>
     <strong id="video-title">Auricle 2</strong>
     <span class="listening-tip"><svg aria-hidden="true"><use href="#audio"/></svg><span data-en="Best with headphones">Лучше в наушниках</span></span>
+    <select id="chapters" hidden></select>
     <div class="segment" id="voice" role="group" aria-label="Язык видео">
       <button data-voice="ru" lang="ru" aria-label="Русский" aria-pressed="true">RU</button>
       <button data-voice="en" lang="en" aria-label="English" aria-pressed="false">EN</button>

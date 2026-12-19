@@ -115,6 +115,75 @@ h2{font-size:clamp(42px,4.3vw,68px);font-weight:595;letter-spacing:-.026em;word-
 .screen{position:relative;border:1px solid #ffffff1c;background:radial-gradient(ellipse at 70% 80%,#5639aa6b,transparent 60%),radial-gradient(ellipse at 10% 30%,#24418f7d,transparent 65%),#10111a;border-radius:42px;padding:8% 12%;overflow:hidden}
 .screen img{position:relative;width:100%;height:auto;box-shadow:0 26px 62px #000a;border-radius:22px;outline:1px solid #ffffff24}
 #devices{border-top:1px solid var(--line)}
+.om-link{display:inline-flex;align-items:center;gap:5px;color:var(--accent);font-size:15px;font-weight:530;margin-bottom:18px}
+.om-link:hover{color:var(--ink)}
+.om-link svg{width:16px;transform:rotate(90deg)}
+#omarchy{border-top:1px solid var(--line);padding-bottom:0}
+.om-story{display:grid;grid-template-columns:minmax(325px, .87fr) minmax(0,1.58fr);gap:0 5%;align-items:center}
+.om-intro{align-self:end}
+.om-intro h2{font-size:clamp(40px,3.65vw,58px)}
+.om-intro .sub{font-size:17px;margin:20px 0 24px;text-wrap:pretty}
+#om-film{position:relative;isolation:isolate;overflow:hidden;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:clamp(18px,2vw,32px);grid-column:1/-1;grid-row:3;aspect-ratio:3.04;width:100%;margin-top:clamp(40px,5vw,80px);padding:0 6%;background:#0b0916;border-radius:26px;border:1px solid var(--line)}
+#om-film img{position:absolute;inset:0;z-index:-1;width:100%;height:100%;object-fit:cover;transition:transform .7s var(--ease)}
+#om-film strong{font-size:clamp(36px,4.45vw,64px);line-height:1.08;font-weight:630;letter-spacing:-.036em}
+.om-watch{display:flex;align-items:center;gap:12px;font-weight:570;letter-spacing:-.012em}
+.om-watch svg{width:48px;height:48px;border-radius:50%;padding:14px;background:var(--ink);color:#100a1c;transition:box-shadow .4s,transform .4s var(--ease)}
+.om-watch span:last-child{font-weight:460;color:#c9c4df}
+#om-film:is(:hover,:focus-visible) img{transform:scale(1.035)}
+#om-film:is(:hover,:focus-visible) svg{transform:scale(1.08);box-shadow:0 0 35px #987aff8a}
+.om-preview{grid-row:1/3;grid-column:2}
+.om-preview img{width:100%;height:auto;outline:1px solid var(--line)}
+.om-preview figcaption{font-size:13px;color:var(--dim);margin-top:14px;text-align:center;text-wrap:balance}
+.om-interact{align-self:start}
+.om-group{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.om-group p{width:100%;font-size:14px;font-weight:520;color:var(--text);padding:0 0 3px}
+.om-group+.om-group{margin-top:18px}
+.om-group button{display:flex;align-items:center;justify-content:center;gap:7px;padding:10px 14px;border:1px solid var(--line);border-radius:30px;font-size:14px;color:var(--text);min-height:44px}
+.om-group button:hover{background:#ffffff12}
+.om-group button[aria-pressed=true]{border-color:#bdaaff8a;background:#b39cff26;color:#e3d9ff;font-weight:560}
+.om-group i{width:14px;height:14px;border-radius:50%;background:linear-gradient(135deg,#1a1b26 50%,#7aa2f7 50%);border:1px solid #ffffff70}
+.om-group [data-theme=catppuccin-latte] i{background:linear-gradient(135deg,#eff1f5 50%,#1e66f5 50%)}
+.om-caption{color:var(--text);font-size:15px;min-height:3em;margin:18px 0 22px;text-wrap:pretty}
+.om-interact .button{display:inline-flex;height:50px}
+#omarchy-install{margin:clamp(40px,5vw,85px) 0 0;border-top:1px solid var(--line);border-bottom:none;scroll-margin-top:28px}
+#omarchy-install[open]{padding-bottom:48px}
+.om-setup{display:grid;grid-template-columns:1fr 1.3fr;gap:6%;margin-top:14px}
+.om-setup>div{min-width:0}
+.om-setup .download{margin:22px 0 14px;display:inline-flex}
+.om-setup .download+p{padding-bottom:12px}
+.om-setup .terminal{flex-direction:column}
+.om-setup pre{font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere}
+#om-guide{border:none}
+#om-guide summary{font-size:16px}
+#om-guide:not([open]) summary:after{content:"+"}
+@media(max-width:1100px){
+  .om-story{grid-template-columns:1fr 1.1fr;column-gap:6%;row-gap:30px}
+  .om-intro{grid-column:1/-1}
+  .om-intro .sub{max-width:770px;margin-bottom:0}
+  #om-film{grid-row:2;margin-top:0}
+  .om-preview{grid-row:3;grid-column:2}
+  .om-preview img{aspect-ratio:40/63;object-fit:cover;object-position:right}
+  .om-interact{align-self:center}
+  .om-setup{grid-template-columns:1fr;gap:20px}
+}
+@media(max-width:760px){
+  .om-story{grid-template-columns:1fr;row-gap:22px}
+  #om-film{aspect-ratio:1.04;max-width:400px;justify-self:center;align-items:center;justify-content:flex-end;padding:0 0 8%;gap:14px;border-radius:20px}
+  #om-film img{top:-16%;object-position:right;mask-image:linear-gradient(black 68%,transparent)}
+  #om-film strong{font-size:clamp(32px,9vw,41px)}
+  .om-watch{font-size:15px;gap:10px}
+  .om-watch svg{width:40px;height:40px;padding:11px}
+  .om-preview{grid-column:1;max-width:400px;justify-self:center}
+  .om-interact{justify-self:center;width:100%;max-width:400px}
+  .om-interact .button{display:flex}
+  .om-group button{flex:auto;padding:10px;font-size:13px}
+  .om-intro h2{font-size:38px}
+  .om-intro .sub{font-size:16px}
+  .om-preview figcaption{font-size:12px}
+  .om-caption{font-size:14px}
+  .om-link{font-size:14px}
+  .om-setup p{padding-right:0}
+}
 .compat{display:grid;grid-template-columns:1.1fr 1fr;align-items:stretch;gap:5%}
 .family{display:flex;gap:9px;flex-wrap:wrap;margin-bottom:26px}
 .family h3{font-size:18px;letter-spacing:-.02em;font-weight:580;width:100%;margin-bottom:3px}
@@ -184,6 +253,16 @@ dialog>div{padding:9px 12px 9px 20px;gap:14px;background:linear-gradient(115deg,
 dialog strong{font-weight:620;font-size:17px;letter-spacing:-.02em}
 .listening-tip{display:flex;align-items:center;gap:7px;color:var(--text);font-size:14px}
 .listening-tip svg{color:var(--accent)}
+#chapters{margin-left:auto;width:110px;height:38px;border-radius:19px;border:1px solid #ffffff26;background:#1e1d30;padding-inline:12px;font:550 14px Adwaita,system-ui;color:var(--ink);cursor:pointer}
+#chapters:not([hidden])+#voice{margin-left:0}
+#chapters:hover{border-color:var(--accent)}
+@media(max-width:705px),(max-height:460px){
+  .listening-tip:has(+#chapters:not([hidden])){display:none}
+}
+@media(max-width:460px),(max-height:344px){
+  #video-title:has(~#chapters:not([hidden])){display:none}
+  #chapters{margin:0 auto 0 0;min-width:0}
+}
 #voice{margin-left:auto;padding:3px}
 #voice:before{inset:3px auto 3px 3px;width:calc((100% - 6px) / 2)}
 #voice button{min-width:46px;padding:7px 10px;font-size:13px;font-weight:620}

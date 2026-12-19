@@ -1,6 +1,6 @@
 # Установка, обновление и удаление
 
-Версия 2.1.0. Для разработки нужны Rust stable с Cargo, Go не ниже 1.26.5, компилятор C/C++, pkg-config, libxkbcommon с X11, libxcb, Fontconfig и Wayland. Для запуска требуются Vulkan с драйвером GPU, шрифты, BlueZ, сессионный D-Bus. GTK4, libadwaita и PyGObject нужны старому клиенту. Аудиоинтеграция использует PipeWire, WirePlumber, pactl, libmysofa с SOFA и Python 3.10+. Сборка не настраивает ядро, кодек, системную громкость или маршрут по умолчанию.
+Версия 2.2.0. Для разработки нужны Rust stable с Cargo, Go не ниже 1.26.5, компилятор C/C++, pkg-config, libxkbcommon с X11, libxcb, Fontconfig и Wayland. Для запуска требуются Vulkan с драйвером GPU, шрифты, BlueZ, сессионный D-Bus. GTK4, libadwaita и PyGObject нужны старому клиенту. Аудиоинтеграция использует PipeWire, WirePlumber, pactl, libmysofa с SOFA и Python 3.10+. Сборка не настраивает ядро, кодек, системную громкость или маршрут по умолчанию.
 
 ## Локальный запуск
 

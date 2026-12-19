@@ -41,6 +41,7 @@ const (
 	DeviceUpdated EventKind = iota
 	// DeviceRemoved means the device object disappeared from BlueZ.
 	DeviceRemoved
+	AdapterChanged
 )
 
 // Event is a device change notification.
@@ -55,8 +56,9 @@ type Manager struct {
 	log    *slog.Logger
 	events chan Event
 
-	mu      sync.Mutex
-	devices map[dbus.ObjectPath]Device
+	mu       sync.Mutex
+	devices  map[dbus.ObjectPath]Device
+	adapters map[dbus.ObjectPath]bool
 }
 
 // NewManager connects to the system bus and primes the device mirror.
@@ -66,10 +68,11 @@ func NewManager(log *slog.Logger) (*Manager, error) {
 		return nil, fmt.Errorf("connecting to system bus: %w", err)
 	}
 	m := &Manager{
-		conn:    conn,
-		log:     log,
-		events:  make(chan Event, 128),
-		devices: make(map[dbus.ObjectPath]Device),
+		conn:     conn,
+		log:      log,
+		events:   make(chan Event, 128),
+		devices:  make(map[dbus.ObjectPath]Device),
+		adapters: make(map[dbus.ObjectPath]bool),
 	}
 	return m, nil
 }
@@ -106,6 +109,14 @@ func (m *Manager) Run(ctx context.Context) error {
 		dbus.WithMatchArg(0, deviceInterface),
 	); err != nil {
 		return fmt.Errorf("subscribing to PropertiesChanged: %w", err)
+	}
+	if err := m.conn.AddMatchSignal(
+		dbus.WithMatchSender(bluezBus),
+		dbus.WithMatchInterface(propsInterface),
+		dbus.WithMatchMember("PropertiesChanged"),
+		dbus.WithMatchArg(0, adapterInterface),
+	); err != nil {
+		return fmt.Errorf("subscribing to adapter power: %w", err)
 	}
 
 	if err := m.conn.AddMatchSignal(
@@ -144,6 +155,10 @@ func (m *Manager) Run(ctx context.Context) error {
 			if sig.Name == "org.freedesktop.DBus.NameOwnerChanged" && len(sig.Body) == 3 && sig.Body[0] == bluezBus {
 				// A departing owner does not emit InterfacesRemoved for
 				// every device. Do not trust its stale pairing records.
+				m.mu.Lock()
+				clear(m.adapters)
+				m.mu.Unlock()
+				m.emit(Event{Kind: AdapterChanged})
 				for _, dev := range m.Devices() {
 					m.remove(dev.Path)
 				}
@@ -189,6 +204,38 @@ func (m *Manager) Connect(ctx context.Context, address string) error {
 // Disconnect drops the classic connection.
 func (m *Manager) Disconnect(ctx context.Context, address string) error {
 	return m.callDevice(ctx, address, "Disconnect")
+}
+
+// Powered is unknown until BlueZ reports at least one adapter.
+func (m *Manager) Powered() *bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.adapters) == 0 {
+		return nil
+	}
+	on := false
+	for _, powered := range m.adapters {
+		on = on || powered
+	}
+	return &on
+}
+
+func (m *Manager) adapter(path dbus.ObjectPath, props map[string]dbus.Variant) {
+	power, valid := props["Powered"].Value().(bool)
+	if props != nil && !valid {
+		return
+	}
+	m.mu.Lock()
+	old, known := m.adapters[path]
+	if valid {
+		m.adapters[path] = power
+	} else {
+		delete(m.adapters, path)
+	}
+	m.mu.Unlock()
+	if known != valid || old != power {
+		m.emit(Event{Kind: AdapterChanged})
+	}
 }
 
 // AdapterState reports whether an adapter exists and whether it is powered.
@@ -237,6 +284,9 @@ func (m *Manager) loadManagedObjects(ctx context.Context) error {
 		return fmt.Errorf("decoding BlueZ objects: %w", err)
 	}
 	for path, ifaces := range objects {
+		if props, ok := ifaces[adapterInterface]; ok {
+			m.adapter(path, props)
+		}
 		if props, ok := ifaces[deviceInterface]; ok {
 			m.upsert(path, props)
 		}
@@ -252,6 +302,9 @@ func (m *Manager) handleSignal(sig *dbus.Signal) {
 		}
 		path, _ := sig.Body[0].(dbus.ObjectPath)
 		ifaces, _ := sig.Body[1].(map[string]map[string]dbus.Variant)
+		if props, ok := ifaces[adapterInterface]; ok {
+			m.adapter(path, props)
+		}
 		if props, ok := ifaces[deviceInterface]; ok {
 			m.upsert(path, props)
 		}
@@ -262,6 +315,9 @@ func (m *Manager) handleSignal(sig *dbus.Signal) {
 		path, _ := sig.Body[0].(dbus.ObjectPath)
 		names, _ := sig.Body[1].([]string)
 		for _, n := range names {
+			if n == adapterInterface {
+				m.adapter(path, nil)
+			}
 			if n == deviceInterface {
 				m.remove(path)
 			}
@@ -271,6 +327,12 @@ func (m *Manager) handleSignal(sig *dbus.Signal) {
 			return
 		}
 		iface, _ := sig.Body[0].(string)
+		if iface == adapterInterface {
+			if props, ok := sig.Body[1].(map[string]dbus.Variant); ok {
+				m.adapter(sig.Path, props)
+			}
+			return
+		}
 		if iface != deviceInterface {
 			return
 		}

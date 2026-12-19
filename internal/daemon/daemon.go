@@ -937,13 +937,15 @@ func (d *Daemon) fullState() ipc.FullState {
 	// while the daemon's main lock is held.
 	st := d.spatial.Status()
 	var active []ipc.Introduction
+	var powered *bool
 	if d.bt != nil {
+		powered = d.bt.Powered()
 		active = introductions(d.bt.Devices())
 	}
 
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	fs := ipc.FullState{DaemonVersion: branding.Version, Devices: []ipc.DeviceState{}}
+	fs := ipc.FullState{DaemonVersion: branding.Version, Devices: []ipc.DeviceState{}, BluetoothPowered: powered}
 	fs.Spatial = st
 	for _, candidate := range active {
 		if d.devices[candidate.Address] == nil {

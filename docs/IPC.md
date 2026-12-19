@@ -47,6 +47,7 @@ device's Bluetooth address from the current snapshot.
 | `ping` | none | Object with daemon `version` |
 | `get_state` | none | FullState |
 | `get_settings` | none | Settings |
+| `set_head_events` | enabled boolean | `{}` changes delivery of `head` events on this connection only |
 | `set_settings` | partial Settings object | Updated Settings |
 | `connect_device`, `disconnect_device` | address | `{}`, progress via state |
 | `rename_device` | address, name (1–64 UTF-8 bytes) | `{}` |
@@ -73,6 +74,17 @@ means centered. Omission means unavailable.
 
 ## FullState
 
+`bluetooth_powered` is optional. True means at least one known adapter
+is powered. False means BlueZ reported adapters and all are off. When
+unavailable or running an older daemon the field is omitted. An empty
+device list alone says nothing about adapter power.
+
+Head events default to enabled on every connection. Status clients may
+opt out after their initial snapshot. This never changes the sensor,
+private workout events or another client's subscription. The published
+2.1.0 build predates both additions. It replies `unknown_method` to the
+opt-out request, so clients should also discard unwanted head frames.
+
 The optional `model_id` matches an entry in the
 [AirPods catalogue](../internal/airpods/models.json). Older snapshots and
 generic name matches can omit it. For `model_kind: airpods_max`, the single
@@ -84,7 +96,8 @@ identifies the service build independently of the desktop version.
 
 ```json
 {
-  "daemon_version": "2.1.0",
+  "daemon_version": "2.2.0",
+  "bluetooth_powered": true,
   "devices": [{
     "address": "AA:BB:CC:DD:EE:FF",
     "name": "Earbuds",

@@ -36,8 +36,9 @@ type Server struct {
 type clientKey struct{}
 
 type client struct {
-	conn   net.Conn
-	outbox chan []byte
+	conn     net.Conn
+	outbox   chan []byte
+	skipHead bool // protected by Server.mu
 }
 
 // SocketPath returns the daemon control socket path.
@@ -52,12 +53,28 @@ func SocketPath() string {
 // NewServer creates a server. snapshot provides the state pushed to clients
 // on connect.
 func NewServer(log *slog.Logger, snapshot func() any) *Server {
-	return &Server{
+	s := &Server{
 		log:      log,
 		handlers: make(map[string]Handler),
 		snapshot: snapshot,
 		clients:  make(map[*client]struct{}),
 	}
+	// Existing clients keep receiving motion by default. A status panel
+	// should not have to wake up for every head movement.
+	s.Handle("set_head_events", func(ctx context.Context, params json.RawMessage) (any, *Error) {
+		var p struct {
+			Enabled *bool `json:"enabled"`
+		}
+		c, _ := ctx.Value(clientKey{}).(*client)
+		if c == nil || json.Unmarshal(params, &p) != nil || p.Enabled == nil {
+			return nil, &Error{Code: CodeBadRequest, Message: "enabled is required"}
+		}
+		s.mu.Lock()
+		c.skipHead = !*p.Enabled
+		s.mu.Unlock()
+		return nil, nil
+	})
+	return s
 }
 
 // Handle registers a method.
@@ -113,6 +130,9 @@ func (s *Server) Broadcast(event string, data any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for c := range s.clients {
+		if c.skipHead && event == "head" {
+			continue
+		}
 		select {
 		case c.outbox <- raw:
 		default:

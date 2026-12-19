@@ -13,7 +13,7 @@ PREFIX      ?= $(HOME)/.local
 BINDIR       = $(PREFIX)/bin
 SHAREDIR     = $(PREFIX)/share
 APP_ID       = dev.auricle.Auricle
-VERSION      = 2.1.0
+VERSION      = 2.2.0
 DEB_VERSION  = $(subst -alpha.,~alpha,$(VERSION))
 GO          ?= go
 
@@ -187,6 +187,15 @@ packages: deb-v2
 
 site:
 	python3 scripts/prepare-site.py "$(VERSION)"
+
+.PHONY: check-omarchy
+check-omarchy:
+	node --test scripts/test-omarchy.cjs
+	@set -eu; tmp=$$(mktemp -d); trap 'rm -rf -- "$$tmp"' EXIT; \
+	  scripts/export-omarchy.sh "$$tmp/plugin"; \
+	  omarchy plugin validate "$$tmp/plugin"; \
+	  ln -s "$${OMARCHY_PATH:-/usr/share/omarchy}/shell" "$$tmp/qs"; \
+	  /usr/lib/qt6/bin/qmllint --max-warnings 0 -I "$$tmp" -I /usr/lib/qt6/qml "$$tmp/plugin/"*.qml
 
 .PHONY: studio
 studio: desktop-sim

@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.alexali29.auricle",
+  "name": "Auricle",
+  "version": "1.0.0",
+  "author": "AlexAli29",
+  "description": "AirPods batteries, listening modes and playback with the local Auricle service",
+  "kinds": [
+    "bar-widget",
+    "service"
+  ],
+  "entryPoints": {
+    "barWidget": "Auricle.qml",
+    "service": "Service.qml"
+  },
+  "barWidget": {
+    "displayName": "Auricle",
+    "description": "AirPods controls",
+    "category": "Audio",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "showPercentage": false
+    },
+    "schema": [
+      {
+        "key": "showPercentage",
+        "type": "boolean",
+        "label": "Show lowest current earbud charge"
+      }
+    ]
+  }
+}

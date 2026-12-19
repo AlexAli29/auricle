@@ -50,6 +50,8 @@ jobs:
         run: python3 -m compileall -q ui/auricle_ui scripts
       - name: Test release assembly
         run: python3 scripts/test-prepare-site.py
+      - name: Test Omarchy state and routing
+        run: node --test scripts/test-omarchy.cjs
 
   package:
     runs-on: ubuntu-latest

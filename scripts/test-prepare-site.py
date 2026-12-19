@@ -2,6 +2,7 @@
 import hashlib
 import json
 import runpy
+import tarfile
 import tempfile
 import unittest
 import zipfile
@@ -26,6 +27,10 @@ class ReleaseTest(unittest.TestCase):
         script = (self.dest / "manifest.js").read_text()
         data = json.loads(script.removeprefix("window.auricleRelease = ").removesuffix(";\n"))
         self.assertEqual(set(data["files"]), {"x86_64", "aarch64"})
+        for folder in ("assets", "assets/omarchy"):
+            for lang in ("ru", "en"):
+                name = f"{folder}/demo-{lang}.vtt"
+                self.assertEqual(data["captions"][name], (site["ROOT"] / "site" / name).read_text())
         with zipfile.ZipFile(self.dest / "Auricle-all.zip") as archive:
             self.assertEqual(len(archive.namelist()), 9)
             checksums = archive.read("SHA256SUMS").decode().splitlines()
@@ -53,6 +58,24 @@ class ReleaseTest(unittest.TestCase):
         pkg.unlink()
         with self.assertRaises(ValueError):
             site["assemble"](self.version, self.source, self.dest, False)
+
+    def test_omarchy_downloads(self):
+        site["assemble"](self.version, self.source, self.dest, False)
+        for kind in ("plugin", "x86_64", "aarch64"):
+            root = "auricle-omarchy-" + kind
+            plugin = root + "/io.github.alexali29.auricle/"
+            with tarfile.open(self.dest / (root + ".tar.gz")) as archive:
+                self.assertTrue(archive.getmember(root + "/install.sh").mode & 0o111)
+                self.assertIn(plugin + "art/pro3/bud-left.png", archive.getnames())
+                self.assertIn(plugin + "manifest.json", archive.getnames())
+                packages = [p for p in archive.getnames() if p.endswith(".pkg.tar.zst")]
+                if kind == "plugin":
+                    self.assertFalse(packages)
+                else:
+                    self.assertEqual(len(packages), 1)
+                    self.assertTrue(packages[0].endswith(kind + ".pkg.tar.zst"))
+                    digest = hashlib.sha256(archive.extractfile(packages[0]).read()).hexdigest()
+                    self.assertIn(digest, archive.extractfile(root + "/SHA256SUMS").read().decode())
 
 
 if __name__ == "__main__":

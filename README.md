@@ -10,7 +10,7 @@
 
 Run `make studio` from the repository root to preview the 3D pairing animation without hardware. Use ↑/↓ to change models, Space to pause, ←/→ to step through the turn, F for case or color, S for Smart Case, Enter to connect in the simulator and R to restart. Ctrl+7 opens the event controls. Linux handles Bluetooth pairing. Auricle can display the waiting phase when BlueZ reports the transport before the pair is complete.
 
-## Auricle 2.1
+## Auricle 2.2
 
 The native Rust client uses GPUI on Linux. It shares the per-user Go daemon
 and existing settings with the GTK client. Experimental features include
@@ -18,6 +18,27 @@ head tracking and a private AirPods Pro 3 workout channel. Physical pulse
 acquisition still needs verification. See
 [verification status](docs/auricle-v2/STATUS.md) and
 [device capabilities](docs/auricle-v2/DEVICE_CAPABILITIES.md).
+
+### Omarchy
+
+[See the panel](https://alexali29.github.io/auricle/#omarchy) ·
+[Watch the one-minute tour](https://alexali29.github.io/auricle/?lang=en#om-film) ·
+[Setup, compatibility and removal](integrations/omarchy/README.md)
+
+The optional Omarchy widget shares the daemon with both clients. Check the
+earbuds and case, change listening modes, control the selected PipeWire
+output and open saved profiles without leaving the bar. Use the built-in
+Omarchy 4.6.1 bar. No Qt dependency is added to the Linux clients.
+
+The [release](https://github.com/AlexAli29/auricle/releases/latest) includes
+full Omarchy bundles for x86_64 and aarch64, a plugin-only archive and
+`SHA256SUMS-omarchy` for verifying those downloads.
+From this checkout run `scripts/omarchy.sh install` for a fresh user install
+of Auricle plus the plugin. If auricled 2.1 or 2.2 is already running, use
+`scripts/omarchy.sh plugin` to install just the widget. For a standalone
+export run `scripts/export-omarchy.sh` with an unused destination directory.
+
+### Other desktops
 
 ~~~sh
 # Local installation with both clients

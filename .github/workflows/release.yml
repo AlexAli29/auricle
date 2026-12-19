@@ -36,8 +36,10 @@ jobs:
       - name: Verify both architectures and create checksums
         run: |
           make site
-          cp site/downloads/SHA256SUMS build/release/
-          (cd build/release && sha256sum -c SHA256SUMS)
+          cp site/downloads/SHA256SUMS site/downloads/auricle-omarchy-*.tar.gz build/release/
+          cd build/release
+          sha256sum -c SHA256SUMS
+          sha256sum auricle-omarchy-{aarch64,plugin,x86_64}.tar.gz > SHA256SUMS-omarchy
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
@@ -47,6 +49,25 @@ jobs:
           generate_release_notes: true
           body: |
             Auricle is an unofficial Linux app. It is independent of Apple.
+
+            ## Auricle for Omarchy
+
+            Control your AirPods from the built-in Omarchy bar. See charge
+            levels, adjust volume, switch listening modes, control playback
+            and apply saved profiles. The desktop window can stay closed.
+            Available controls depend on the connected model and firmware.
+
+            [Watch the one-minute tour](https://alexali29.github.io/auricle/?lang=en#om-film) · [Обзор на русском](https://alexali29.github.io/auricle/#om-film) · [Setup and removal](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/integrations/omarchy/README.md)
+
+            Download `auricle-omarchy-x86_64.tar.gz` or `auricle-omarchy-aarch64.tar.gz`
+            for the desktop app, user services and plugin. Extract it and run
+            `./install.sh install` inside the extracted folder as your regular user.
+            With auricled 2.1 or 2.2 already installed, use `auricle-omarchy-plugin.tar.gz`
+            and `./install.sh plugin`. Check the three archives against `SHA256SUMS-omarchy`.
+
+            The plugin was tested on Omarchy 4.6.1 with simulated device data.
+            Auricle 2.2 reports Bluetooth adapter power and lets status panels
+            opt out of head motion events independently of the desktop client.
 
             [Watch the connection panel](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/docs/auricle-v2/media/pairing.mp4) · [Explore supported models](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/docs/auricle-v2/PRODUCT.md)
 
