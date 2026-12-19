@@ -11,39 +11,131 @@ const figures = [
   ['pro3', 'AirPods Pro 3'], ['max', 'AirPods Max 2'], ['open', 'AirPods 5'],
   ['open3', 'AirPods 3'], ['classic', 'AirPods 2'], ['pro', 'AirPods Pro 2']
 ];
-let current = 0;
 let selected = 'pro-3';
 let arch = 'x86_64';
 
-function renderModel(index) {
-  current = (index + figures.length) % figures.length;
-  const [art, name] = figures[current];
-  const product = one('#product');
-  const max = art === 'max';
-  product.dataset.art = art;
-  one('.bud.left').src = max ? 'assets/models/max.webp' : `assets/models/${art}-left.webp`;
-  if (!max) one('.bud.right').src = `assets/models/${art}-right.webp`;
-  one('.reading.left').hidden = max;
-  one('.reading.right b').hidden = max;
-  one('#model').textContent = name;
-  product.classList.remove('reveal');
-  requestAnimationFrame(() => requestAnimationFrame(() => product.classList.add('reveal')));
+const showcase = one('.showcase');
+const stage = one('.model-stage');
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let current = 0;
+let requested = 0;
+let direction = 1;
+let drag;
+let exiting;
+
+function modelImages(art, thumbnail = false) {
+  const sides = art === 'max' ? ['left'] : ['left', 'right'];
+  return sides.map(side => {
+    const image = new Image();
+    image.alt = '';
+    image.draggable = false;
+    if (thumbnail) {
+      image.loading = 'lazy';
+    } else {
+      image.className = 'bud ' + side;
+      image.fetchPriority = 'low';
+    }
+    image.src = art === 'max' ? 'assets/models/max.webp' : `assets/models/${art}-${side}.webp`;
+    return image;
+  });
 }
-one('#prev').onclick = () => renderModel(current - 1);
-one('#forward').onclick = () => renderModel(current + 1);
-one('.showcase').onkeydown = event => {
+
+const slides = figures.map(([art, name], index) => {
+  const view = index ? document.createElement('div') : one('#product');
+  if (index) {
+    view.className = 'product';
+    view.dataset.art = art;
+    view.hidden = true;
+    view.append(...modelImages(art));
+    stage.append(view);
+  }
+  const slide = {name, view};
+  // Keep the last complete pair visible while either image is loading.
+  Promise.all([...view.children].map(image => image.decode())).then(() => {
+    slide.ready = true;
+    if (requested === index) selectModel();
+  }, () => {
+    slide.failed = true;
+    if (requested === index) advance(direction);
+  });
+  return slide;
+});
+
+function selectModel() {
+  const {view, name, ready} = slides[requested];
+  if (current === requested || !ready) return;
+  // Reverse in place or wait for the outgoing slide before showing the latest request.
+  if (exiting && (exiting.view !== view || exiting.side !== direction)) return;
+  const previous = slides[current].view;
+  if (view.hidden) {
+    view.style.setProperty('--side', direction);
+    view.hidden = false;
+    // Commit the starting transform before sliding the new model into place.
+    view.getBoundingClientRect();
+  }
+  const exit = {view: previous, side: -direction};
+  exiting = exit;
+  previous.removeAttribute('id');
+  previous.style.setProperty('--side', exit.side);
+  view.id = 'product';
+  current = requested;
+  showcase.classList.toggle('headset', view.dataset.art === 'max');
+  one('#model').textContent = name;
+
+  function finish() {
+    if (exiting !== exit) return;
+    previous.hidden = true;
+    exiting = null;
+    selectModel();
+  }
+  // Reduced motion can skip the fade or cancel one that's already running.
+  const fade = previous.getAnimations().find(animation => animation.transitionProperty === 'opacity');
+  if (fade) fade.finished.then(finish, finish);
+  else finish();
+}
+
+function advance(step) {
+  direction = step;
+  do {
+    requested = (requested + step + slides.length) % slides.length;
+  } while (requested !== current && slides[requested].failed);
+  selectModel();
+}
+one('#prev').onclick = () => advance(-1);
+one('#forward').onclick = () => advance(1);
+showcase.onkeydown = event => {
   if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
     event.preventDefault();
-    renderModel(current + (event.key === 'ArrowRight' ? 1 : -1));
+    advance(event.key === 'ArrowRight' ? 1 : -1);
   }
 };
-let startX;
-one('.showcase').onpointerdown = e => { startX = e.clientX; };
-one('.showcase').onpointerup = e => {
-  if (Math.abs(startX - e.clientX) > 45) renderModel(current + (e.clientX < startX ? 1 : -1));
-  startX = undefined;
+
+showcase.onpointerdown = event => {
+  if (!event.isPrimary || event.button !== 0 || event.target.closest('.pager')) return;
+  showcase.setPointerCapture(event.pointerId);
+  drag = {id: event.pointerId, x: event.clientX, y: event.clientY, limit: stage.clientWidth * .24};
 };
-one('.showcase').onpointercancel = () => { startX = undefined; };
+showcase.onpointermove = event => {
+  if (event.pointerId !== drag?.id || reducedMotion.matches) return;
+  const dx = event.clientX - drag.x;
+  if (!drag.active && Math.abs(dx) < Math.max(6, Math.abs(event.clientY - drag.y))) return;
+  drag.active = true;
+  const distance = Math.min(drag.limit, Math.abs(dx) * .6);
+  stage.classList.add('dragging');
+  stage.style.setProperty('--drag', Math.sign(dx) * distance + 'px');
+};
+function endDrag(event) {
+  if (event.pointerId !== drag?.id) return;
+  const dx = event.clientX - drag.x;
+  const dy = event.clientY - drag.y;
+  drag = null;
+  stage.classList.remove('dragging');
+  stage.style.removeProperty('--drag');
+  if (event.type === 'pointerup' && Math.abs(dx) > Math.max(40, Math.abs(dy))) {
+    advance(dx < 0 ? 1 : -1);
+  }
+}
+showcase.onpointerup = showcase.onpointercancel = showcase.onlostpointercapture = endDrag;
 
 const menu = one('#menu');
 function toggleMenu(open) {
@@ -131,13 +223,7 @@ function capabilities(id) {
   const model = release.models.find(item => item.id === id);
   const {art, capabilities: caps} = model;
   for (const button of all('[data-id]')) button.setAttribute('aria-pressed', button.dataset.id === id);
-  one('#mini').replaceChildren(...(art === 'max' ? ['max'] : [art + '-left', art + '-right']).map(file => {
-    const image = new Image();
-    image.alt = '';
-    image.src = `assets/models/${file}.webp`;
-    image.loading = 'lazy';
-    return image;
-  }));
+  one('#mini').replaceChildren(...modelImages(art, true));
   const items = [tr('Заряд', 'Battery')];
   if (caps.ear_detection) items.push(tr('Автопауза', 'Auto-pause'));
   if (caps.noise_control) items.push(tr('Шумоподавление', 'Noise cancellation'));

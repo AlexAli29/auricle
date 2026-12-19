@@ -67,20 +67,23 @@ h1 span{display:inline-block;white-space:nowrap;padding:0 .08em .085em 0;backgro
 #demo svg{width:16px;height:16px}
 .note{color:#a1a0ae;font-size:14px;letter-spacing:-.01em}
 .showcase{position:relative;aspect-ratio:1.16;width:100%;user-select:none;touch-action:pan-y;outline-offset:0;border-radius:42px}
-.product{position:absolute;inset:0 0 8%;pointer-events:none}
+.model-stage{--slide:cubic-bezier(.28,.72,.24,1);position:absolute;inset:0 0 8%;pointer-events:none;overflow:hidden;mask-image:linear-gradient(90deg,transparent,#000 5%,#000 95%,transparent)}
+.product{position:absolute;inset:0;transform:translate3d(calc(var(--side,0)*88%),0,0) scale(.93);opacity:0;transition:transform .6s var(--slide),opacity .32s ease-in,translate .6s var(--slide)}
+#product{opacity:1;transform:translate3d(0,0,0) scale(1);translate:var(--drag,0px) 0;transition-timing-function:var(--slide),var(--ease),var(--ease)}
+.dragging #product{transition-duration:.6s,.32s,0s}
 .bud{position:absolute;display:block;width:auto;height:65%;object-fit:contain;filter:drop-shadow(0 32px 24px #08041b59);animation:drift 7s ease-in-out infinite}
 .bud.left{left:9%;top:25%;rotate:5deg}
 .bud.right{right:6%;top:9%;height:62%;rotate:10deg;animation-delay:-3.3s}
 .product[data-art=max] .left{height:88%;top:4%;left:50%;translate:-50%;rotate:-5deg}
-.product[data-art=max] .right{display:none}
 .product[data-art=classic] .left{left:17.5%;top:18%;rotate:0deg;height:72%}
 .product[data-art=classic] .right{right:19%;top:9%;rotate:0deg;height:72%}
 @keyframes drift{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}
-.product.reveal{animation:appear .55s var(--ease)}
-@keyframes appear{from{opacity:0;translate:12px 3px;scale:.96}}
-.reading{position:absolute;gap:9px;padding:10px 16px 10px 11px;border-radius:24px;color:#fff;font-size:15px;letter-spacing:-.03em;font-weight:560;background-color:#12132a56;border-color:#ffffff3b;box-shadow:0 8px 30px #05041147,inset 0px 1px 1px #ffffff38,inset -1px -1px 1px #ffffff12}
-.reading.left{left:0;bottom:22%}
+.reading{position:absolute;--gap:9px;gap:var(--gap);padding:10px 16px 10px 11px;border-radius:24px;color:#fff;font-size:15px;letter-spacing:-.03em;font-weight:560;background-color:#12132a56;border-color:#ffffff3b;box-shadow:0 8px 30px #05041147,inset 0px 1px 1px #ffffff38,inset -1px -1px 1px #ffffff12}
+.reading.left{left:0;bottom:22%;transition:opacity .25s,transform .4s var(--ease)}
+.headset .reading.left{opacity:0;transform:translateY(6px) scale(.94)}
 .reading.right{top:1%;right:0%}
+.reading.right b{transition:width .35s var(--ease),margin-right .35s var(--ease),opacity .22s}
+.headset .reading.right b{width:0;margin-right:calc(-1 * var(--gap));opacity:0}
 .reading b{display:grid;place-items:center;font-size:12px;font-weight:600;width:23px;height:23px;background:#ffffff21;border-radius:50%}
 .reading i{position:relative;width:23px;height:12px;border:1px solid #ffffff8c;border-radius:4px;padding:1.5px}
 .reading i:before,.reading i:after{content:"";display:block;border-radius:2px;height:100%;width:90%;background:var(--green)}
@@ -199,7 +202,7 @@ video{width:100%;aspect-ratio:16/9;display:block;background:#06060a}
   nav{gap:24px;margin-left:0}
   .intro{grid-template-columns:48% 52%;min-height:650px}
   .button{padding-inline:18px;height:52px;font-size:15px}
-  .reading{padding:8px 12px 8px 9px;font-size:14px;gap:7px}
+  .reading{padding:8px 12px 8px 9px;font-size:14px;--gap:7px}
   .reading.left{bottom:20%}
   .pager{bottom:-3%}
   .lead p{max-width:385px}
@@ -224,7 +227,7 @@ video{width:100%;aspect-ratio:16/9;display:block;background:#06060a}
   .note{font-size:12.5px}
   .distros{gap:16px;min-height:105px}
   .distros a{gap:7px}
-  .reading{font-size:13px;gap:6px;padding:6px 10px 6px 7px}
+  .reading{font-size:13px;--gap:6px;padding:6px 10px 6px 7px}
   .reading b{font-size:11px;width:20px;height:20px}
   .reading i{width:19px;height:11px}
   .reading.right{top:0;right:0}
@@ -267,7 +270,7 @@ video{width:100%;aspect-ratio:16/9;display:block;background:#06060a}
   .cta{justify-content:center;gap:10px;margin:23px auto 13px}
   .button{height:50px;font-size:15px;padding:0 18px}
   .showcase{margin-top:28px;width:min(100%,450px);aspect-ratio:1.08}
-  .product{inset:0 0 11%}
+  .model-stage{inset:0 0 11%}
   .field{inset:auto 0 0;height:min(64%,610px);background-size:185% 100%;background-position:94% center}
   .reading.left{bottom:17%;left:-1%}
   .reading.right{top:0;right:-1%}
