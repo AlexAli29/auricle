@@ -65,16 +65,56 @@ document.addEventListener('keydown', e => {
 
 const player = one('#player');
 const video = one('video');
+const videoError = one('#video-error');
+const voices = all('[data-voice]');
+let resumeAt = 0;
+function playDemo(lang, restart) {
+  const play = restart || !video.paused;
+  const captions = video.textTracks[0]?.mode === 'showing';
+  if (restart || video.ended) resumeAt = 0;
+  else if (video.readyState) resumeAt = video.currentTime;
+  for (const button of voices) button.setAttribute('aria-pressed', button.dataset.voice === lang);
+  videoError.hidden = true;
+  video.lang = lang;
+  video.src = `assets/demo-${lang}.mp4`;
+  const track = document.createElement('track');
+  track.kind = 'captions';
+  track.srclang = lang;
+  track.label = lang === 'ru' ? 'Русский' : 'English';
+  track.src = `assets/demo-${lang}.vtt`;
+  video.replaceChildren(track);
+  if (captions) track.track.mode = 'showing';
+  video.onloadedmetadata = () => {
+    if (resumeAt) video.currentTime = resumeAt;
+  };
+  if (play) video.play().catch(error => {
+    // Changing languages or closing the dialog cancels an outstanding play request.
+    if (error.name !== 'AbortError' && error.name !== 'NotAllowedError') showVideoError();
+  });
+}
+function showVideoError() {
+  if (!player.open || !video.hasAttribute('src')) return;
+  videoError.querySelector('a').href = video.src;
+  videoError.hidden = false;
+}
+video.onerror = showVideoError;
+for (const button of voices) button.onclick = () => {
+  if (video.lang !== button.dataset.voice || video.error) playDemo(button.dataset.voice, false);
+};
 one('#demo').onclick = () => {
-  video.src = `assets/demo-${document.documentElement.lang}.mp4`;
   player.showModal();
-  video.play().catch(() => { video.controls = true; });
+  playDemo(document.documentElement.lang, true);
 };
 one('#close').onclick = () => player.close();
 player.addEventListener('click', event => {
   if (event.target === player) player.close();
 });
-player.onclose = () => video.pause();
+player.onclose = () => {
+  video.pause();
+  video.onloadedmetadata = null;
+  video.removeAttribute('src');
+  video.load();
+};
 
 function feature(button) {
   for (const pick of all('[data-screen]')) pick.setAttribute('aria-pressed', pick === button);
@@ -199,7 +239,6 @@ for (const button of all('[data-arch]')) {
   button.onclick = () => {
     arch = button.dataset.arch;
     for (const item of all('[data-arch]')) item.setAttribute('aria-pressed', item === button);
-    one('.segment').classList.toggle('arm', arch === 'aarch64');
     if (release) packages();
   };
 }
@@ -211,6 +250,7 @@ function localize() {
   one('#language').ariaLabel = tr('Switch to English', 'Переключить на русский');
   one('#menu').ariaLabel = tr('Меню','Menu');
   one('#close').ariaLabel = tr('Закрыть','Close');
+  one('#voice').ariaLabel = tr('Язык видео','Video language');
   one('#prev').ariaLabel = tr('Предыдущая модель','Previous model');
   one('#forward').ariaLabel = tr('Следующая модель','Next model');
   feature(one('[data-screen][aria-pressed=true]'));
@@ -221,7 +261,7 @@ function localize() {
     one('#zip-size').textContent = `ZIP · ${Math.round(release.archiveBytes / 1e6)} ${tr('МБ', 'MB')}`;
     one('#fallback').hidden = true;
   } else {
-    for (const id of ['.segment', '#checks', '.compat']) one(id).hidden = true;
+    for (const id of ['#download .segment', '#checks', '.compat']) one(id).hidden = true;
   }
 }
 one('#language').onclick = () => {

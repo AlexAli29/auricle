@@ -1,5 +1,8 @@
 Auricle product illustrations, sound field and desktop recordings with example data — Auricle (MIT).
 The model renders use the project's procedural geometry with studio lighting.
+Demo films — original Auricle score, effects and 3D animation. App scenes use sample device data.
+Russian and English narration — synthetic voice F2, Supertone Supertonic 3, https://huggingface.co/Supertone/supertonic-3
+Binaural sequence — MIT KEMAR normal pinna measurements processed with libmysofa and the Auricle HRIR generator.
 Adwaita Sans — SIL Open Font License 1.1, included in OFL.txt.
 Distribution and GitHub marks — Simple Icons (CC0 1.0), https://simpleicons.org/
 Marks belong to their respective owners. Auricle is independent of Apple.

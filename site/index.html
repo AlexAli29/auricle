@@ -62,7 +62,7 @@
         <p data-en="Check battery levels, switch noise control modes and tune spatial audio. All from your Linux desktop.">Следите за зарядом, управляйте шумоподавлением и настраивайте пространственный звук.</p>
         <div class="cta">
           <a class="button primary" href="#download"><svg><use href="#down"/></svg><span data-en="Download for Linux">Скачать для Linux</span></a>
-          <button class="button glass" id="demo"><svg><use href="#play"/></svg><span data-en="Watch demo">Смотреть демо</span></button>
+          <button class="button glass" id="demo" aria-haspopup="dialog" aria-controls="player"><svg><use href="#play"/></svg><span data-en="Watch demo">Смотреть демо</span></button>
         </div>
         <div class="note" data-en="Free and open source · MIT License">Бесплатно · Открытый код · Лицензия MIT</div>
       </div>
@@ -152,8 +152,17 @@
   <a href="https://github.com/AlexAli29/auricle/issues" data-en="Report an issue">Сообщить об ошибке</a>
 </footer>
 <dialog id="player" aria-labelledby="video-title">
-  <div><strong id="video-title" data-en="Auricle 2 · Overview">Auricle 2 · Обзор</strong><button class="round" id="close" aria-label="Закрыть"><svg><use href="#cross"/></svg></button></div>
-  <video controls playsinline muted preload="none"></video>
+  <div>
+    <strong id="video-title">Auricle 2</strong>
+    <span class="listening-tip"><svg aria-hidden="true"><use href="#audio"/></svg><span data-en="Best with headphones">Лучше в наушниках</span></span>
+    <div class="segment" id="voice" role="group" aria-label="Язык видео">
+      <button data-voice="ru" lang="ru" aria-label="Русский" aria-pressed="true">RU</button>
+      <button data-voice="en" lang="en" aria-label="English" aria-pressed="false">EN</button>
+    </div>
+    <button class="round glass" id="close" aria-label="Закрыть" autofocus><svg><use href="#cross"/></svg></button>
+  </div>
+  <video controls playsinline preload="metadata" aria-labelledby="video-title"></video>
+  <p id="video-error" role="alert" hidden><span data-en="The video couldn't play.">Не удалось воспроизвести видео.</span> <a download data-en="Download MP4">Скачать MP4</a></p>
 </dialog>
 </body>
 </html>
