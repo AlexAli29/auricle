@@ -172,8 +172,10 @@ footer .brand img{width:34px;height:34px}
 footer p{font-size:13px;color:var(--dim);flex:1;max-width:465px;margin-right:auto}
 footer>a:not(.brand){white-space:nowrap;color:var(--text);font-size:14px}
 dialog{background:#10111c;border-radius:22px;width:min(96vw,calc((96dvh - 64px) * 16 / 9),1440px);max-width:96vw;max-height:96dvh;border:1px solid #ffffff27;padding:0;overflow:auto;box-shadow:0 20px 100px #0009}
-dialog::backdrop{background:#010108c9;backdrop-filter:blur(14px)}
+/* Keep the backdrop static so video frames don't trigger a full-screen blur. */
+dialog::backdrop{background:#03040cf2}
 body:has(dialog[open]){overflow:hidden}
+body:has(dialog[open]) .bud{animation-play-state:paused}
 dialog>div{padding:9px 12px 9px 20px;gap:14px;background:linear-gradient(115deg,#8170fa1a,transparent)}
 dialog strong{font-weight:620;font-size:17px;letter-spacing:-.02em}
 .listening-tip{display:flex;align-items:center;gap:7px;color:var(--text);font-size:14px}
