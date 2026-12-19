@@ -1,6 +1,6 @@
 use super::*;
 use auricle_desktop::{
-    device::{NOISE, headset, parts},
+    device::{headset, listening_modes, parts, supports_noise_mode},
     motion::*,
 };
 use design::*;
@@ -68,9 +68,14 @@ impl Shell {
         p: Palette,
         cx: &Context<Self>,
     ) -> Div {
+        let waiting = device && self.change.as_ref().is_some_and(|c| c.params["key"] == k);
         p.item(
-            label,
-            switch_control(&mut self.motion, k, v, true, p, cx).on_click(cx.listener(
+            if waiting {
+                format!("{label} …")
+            } else {
+                label.to_owned()
+            },
+            switch_control(&mut self.motion, k, v, !waiting, p, cx).on_click(cx.listener(
                 move |s, _, _, cx| {
                     if device {
                         s.invoke("set_device_setting", json!({"key":k,"enabled":!v}), cx)
@@ -131,6 +136,22 @@ impl Shell {
         p: Palette,
         cx: &Context<Self>,
     ) -> Div {
+        if k == "adaptive_strength"
+            && self.device()["model_id"] == "pro-3"
+            && matches!(n, 0 | 50 | 100)
+        {
+            let mut options = Segments::new(k);
+            for value in [0, 50, 100] {
+                options.action(
+                    format!("{value}%"),
+                    n == value,
+                    "set_device_level",
+                    json!({"key":k,"value":value}),
+                    cx,
+                );
+            }
+            return p.item(label, options.render(&mut self.motion, p, cx));
+        }
         let titles = match k {
             "microphone" => {
                 if self.ru() {
@@ -483,13 +504,9 @@ impl Shell {
                     "Press and hold · at least two modes",
                     "Удержание · минимум два режима",
                 )));
-                for (n, k) in NOISE.into_iter().enumerate() {
-                    if (k == "adaptive" && d["capabilities"]["adaptive_mode"] != true)
-                        || (k == "off" && d["settings"]["allow_off"] == "off")
-                    {
-                        continue;
-                    }
-                    let bit = [1, 4, 8, 2][n];
+                // Never send hidden modes back in an edited press-and-hold cycle.
+                let bits = bits & listening_modes(&d).fold(0, |mask, (_, bit)| mask | bit);
+                for (k, bit) in listening_modes(&d) {
                     let value = bits ^ bit;
                     let enabled = value.count_ones() >= 2;
                     let ctrl = switch_control(
@@ -786,7 +803,7 @@ impl Shell {
         }
         page
     }
-    fn mode_label(&self, k: &str) -> &'static str {
+    pub(super) fn mode_label(&self, k: &str) -> &'static str {
         match k {
             "off" => self.tr("Off", "Выкл."),
             "anc" => self.tr("Cancellation", "Подавление"),
@@ -840,6 +857,7 @@ impl Shell {
         }
         let config = &self.prefs["profiles"][a][PROFILES[self.profile]];
         let noise = config["noise"].as_str().unwrap_or("").to_owned();
+        let noise_available = noise.is_empty() || supports_noise_mode(self.device(), &noise);
         let profile = config["profile"].as_str().unwrap_or("").to_owned();
         let auto = config["auto"] == true;
         let mut group = p.group();
@@ -847,7 +865,9 @@ impl Shell {
             (
                 "noise",
                 noise.clone(),
-                vec!["", "off", "transparency", "adaptive", "anc"],
+                std::iter::once("")
+                    .chain(listening_modes(self.device()).map(|(mode, _)| mode))
+                    .collect(),
             ),
             ("profile", profile.clone(), vec!["", "a2dp", "hfp"]),
         ] {
@@ -856,11 +876,6 @@ impl Shell {
             }
             let mut row = Segments::new(key);
             for k in values {
-                if k == "adaptive" && self.device()["capabilities"]["adaptive_mode"] != true
-                    || k == "off" && self.device()["settings"]["allow_off"] == "off"
-                {
-                    continue;
-                }
                 let label = if k == "a2dp" || k == "hfp" {
                     k.to_uppercase()
                 } else {
@@ -900,7 +915,15 @@ impl Shell {
             "Choose an app by executable name, e.g. vlc. Music, Cinema, Gaming and Calls also match stream roles when empty.",
             "Укажите имя процесса, например vlc. Без имени музыка, кино, игры и звонки определяются по роли аудиопотока.",
         )));
-        if (!noise.is_empty() || !profile.is_empty()) && self.device()["connected"] == true {
+        if !noise_available && self.device()["aap_connected"] == true {
+            page = page.child(p.description(self.tr(
+                "The saved listening mode is unavailable. Choose another mode or select Unchanged.",
+                "Сохранённый режим недоступен. Выберите другой режим или «Без изменений».",
+            )));
+        } else if noise_available
+            && (!noise.is_empty() || !profile.is_empty())
+            && self.device()["connected"] == true
+        {
             page = page.child(
                 button("apply", self.tr("Apply now", "Применить"), p, true).on_click(cx.listener(
                     move |s, _, _, cx| {

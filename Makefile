@@ -13,7 +13,7 @@ PREFIX      ?= $(HOME)/.local
 BINDIR       = $(PREFIX)/bin
 SHAREDIR     = $(PREFIX)/share
 APP_ID       = dev.auricle.Auricle
-VERSION      = 2.2.0
+VERSION      = 2.2.1
 DEB_VERSION  = $(subst -alpha.,~alpha,$(VERSION))
 GO          ?= go
 

@@ -2,6 +2,7 @@ mod controls;
 mod design;
 mod glass;
 mod product;
+mod readback;
 mod segments;
 mod views;
 
@@ -422,6 +423,7 @@ fn main() -> Result<()> {
                     sender: None,
                     serial: 0,
                     pending: HashMap::new(),
+                    change: None,
                     notice: String::new(),
                     link_error: String::new(),
                     hud_identity: Value::Null,
@@ -486,6 +488,7 @@ struct Shell {
     sender: Option<Sender<Value>>,
     serial: u64,
     pending: HashMap<u64, (&'static str, Value)>,
+    change: Option<readback::Change>,
     notice: String,
     link_error: String,
     hud_identity: Value,
@@ -648,6 +651,7 @@ impl Shell {
                 self.sender = None;
                 self.link_error.clear();
                 self.pending.clear();
+                self.change = None;
                 self.state = Value::Null;
                 self.settings = Value::Null;
                 self.checks = Value::Null;
@@ -721,12 +725,28 @@ impl Shell {
                     }
                     Some(_) => return,
                     None => {
-                        if let Some(e) = v["error"]["message"].as_str() {
-                            self.notice = e.into()
-                        }
                         if let Some(id) = v["id"].as_u64() {
                             let pending = self.pending.remove(&id);
-                            if v.get("result").is_some() {
+                            if id != 0 && pending.is_none() {
+                                // A timed-out response cannot complete a newer request.
+                                return;
+                            }
+                            if let Some(e) = v["error"]["message"].as_str() {
+                                if self.change.as_ref().is_some_and(|c| c.id == id) {
+                                    self.change = None;
+                                    self.notice = self.tr(
+                                        "Could not send the change. Check the AirPods connection.",
+                                        "Не удалось отправить команду. Проверьте подключение AirPods.",
+                                    ).into();
+                                } else {
+                                    self.notice = e.into();
+                                }
+                            } else if v.get("result").is_some() {
+                                if let Some(c) = &mut self.change
+                                    && c.id == id
+                                {
+                                    c.accepted = true;
+                                }
                                 if id == 0 {
                                     self.settings = v["result"].clone()
                                 } else if let Some((method, p)) = pending {
@@ -738,7 +758,43 @@ impl Shell {
                 }
             }
         }
+        self.check_change();
         cx.notify()
+    }
+    fn check_change(&mut self) {
+        if let Some(c) = &self.change {
+            match c.outcome(self.device()) {
+                readback::Outcome::Waiting => (),
+                readback::Outcome::Applied => self.change = None,
+                readback::Outcome::Interrupted => {
+                    self.pending.remove(&c.id);
+                    self.change = None;
+                    self.notice = self
+                        .tr(
+                            "Connection changed before AirPods confirmed.",
+                            "Подключение изменилось до подтверждения команды.",
+                        )
+                        .into();
+                }
+            }
+        }
+    }
+    fn unconfirmed(&self, change: &readback::Change) -> String {
+        if let Some(mode) = change.params["mode"].as_str() {
+            let name = self.mode_label(mode);
+            let current = self.mode_label(self.device()["noise_mode"].as_str().unwrap_or_default());
+            if self.ru() {
+                format!("AirPods не подтвердили режим «{name}». Сейчас — «{current}».")
+            } else {
+                format!("AirPods didn't confirm {name}. Current mode: {current}.")
+            }
+        } else {
+            self.tr(
+                "AirPods didn't confirm the change. Showing the last reported value.",
+                "AirPods не подтвердили изменение. Показано последнее известное значение.",
+            )
+            .into()
+        }
     }
     fn response(&mut self, method: &str, p: &Value, result: &Value, cx: &mut Context<Self>) {
         match method {
@@ -784,9 +840,7 @@ impl Shell {
                 .detach();
             }
             "set_heart_rate" => self.end_workout(),
-            "rename_device" | "set_device_setting" | "set_device_level"
-                if !self.opts.simulated() =>
-            {
+            "rename_device" if !self.opts.simulated() => {
                 self.notice = self
                     .tr(
                         "Sent to AirPods. Waiting for readback.",
@@ -829,6 +883,13 @@ impl Shell {
         if let Some(tx) = &self.sender {
             self.serial += 1;
             let id = self.serial;
+            let change = readback::Change::new(id, method, &params);
+            if let Some(request) = &change
+                && (self.change.is_some() || request.matches(self.device()))
+            {
+                cx.notify();
+                return;
+            }
             if self.pending.len() >= 32
                 || tx
                     .try_send(ipc::request(id, method, params.clone()))
@@ -837,10 +898,20 @@ impl Shell {
                 self.notice = self.tr("Service busy", "Сервис занят").into();
             } else {
                 self.pending.insert(id, (method, params));
+                let timeout = if let Some(request) = change {
+                    self.change = Some(request);
+                    if method == "set_noise_mode" { 3 } else { 5 }
+                } else {
+                    30
+                };
                 cx.spawn(async move |this, cx| {
-                    Timer::after(Duration::from_secs(30)).await;
+                    Timer::after(Duration::from_secs(timeout)).await;
                     let _ = this.update(cx, |s, cx| {
-                        if let Some((method, _)) = s.pending.remove(&id) {
+                        if let Some(c) = s.change.take_if(|c| c.id == id) {
+                            s.pending.remove(&id);
+                            s.notice = s.unconfirmed(&c);
+                            cx.notify()
+                        } else if let Some((method, _)) = s.pending.remove(&id) {
                             // Closing the owner socket also stops a late sensor start.
                             if method == "set_heart_rate"
                                 && let Some(tx) = s.sender.take()

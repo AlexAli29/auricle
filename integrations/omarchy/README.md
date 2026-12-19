@@ -7,7 +7,7 @@ Check AirPods, change listening mode, adjust the selected output and control pla
 ## Requirements
 
 - Built-in `omarchy.bar` on Omarchy 4.6.1. Tested with the installed Quickshell 0.3.2.r7 build and Qt 6.12.1. Replacement bars may withhold the shared service.
-- [Auricle 2.2](https://github.com/AlexAli29/auricle/releases/tag/v2.2.0) user service `auricled` and a paired device. Auricle 2.1 is also supported. The full Arch package supplies the daemon. AppImage alone contains only the GUI. GPUI and the automation agent are optional for the panel.
+- [Auricle 2.2](https://github.com/AlexAli29/auricle/releases/tag/v2.2.1) user service `auricled` and a paired device. Auricle 2.1 is also supported. The full Arch package supplies the daemon. AppImage alone contains only the GUI. GPUI and the automation agent are optional for the panel.
 - For the full bundle use an Omarchy desktop with BlueZ, PipeWire, a systemd user session, Vulkan drivers, libxkbcommon-x11, libxcb, Python, GTK 4 and libadwaita. Use PipeWire Pulse and pactl for profiles. Spatial audio also needs the Auricle renderer prerequisites. MPRIS controls appear for a controllable local player.
 - MIT, including Auricle's original product images. The exported plugin contains no service binary, installer hook or copy of the desktop application.
 
@@ -37,7 +37,7 @@ omarchy bar set io.github.alexali29.auricle showPercentage true --json
 
 Click the icon to open or close. Arrows move focus, Enter or Space activates a control, Tab switches panels, Escape closes. The arrow in the header focuses the main Auricle window or launches it with the selected address. An existing window retains its selection.
 
-A tilde marks a last reading. An empty reading uses a dash. The hourglass means the change is waiting for confirmation. Only options reported by the current model and session are offered. Adaptive strength appears in Adaptive mode. More controls includes microphone, ear detection, call/music profiles and saved desktop profiles. Open Auricle to edit profiles.
+A tilde marks a last reading. An empty reading uses a dash. The hourglass means the change is waiting for confirmation. Only options reported by the current model and session are offered. Off appears among the listening modes only when the accessory explicitly allows it. Adaptive strength appears in Adaptive mode. More controls includes microphone, ear detection, call/music profiles and saved desktop profiles. Open Auricle to edit profiles.
 
 Volume targets a unique Bluetooth PipeWire output whose name matches the selected address. Playback acts on the active MPRIS player. Spatial audio creates a shared virtual output. Select `auricle_spatial` in Audio for playback. Tracking requires calibration and current data. Experimental live pulse requires an explicit action on a reporting device. Leaving the panel stops its private request. No measurements are saved.
 

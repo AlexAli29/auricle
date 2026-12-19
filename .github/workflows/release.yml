@@ -50,6 +50,26 @@ jobs:
           body: |
             Auricle is an unofficial Linux app. It is independent of Apple.
 
+            ## What's new in 2.2.1
+
+            - Adaptive mode on AirPods Pro 3 now handles temporary Off reports.
+            - Both earbuds keep their own battery reading even at equal charge.
+            - Controls show the last reported state while a change is pending.
+              If the earbuds don't confirm it, a message explains what happened.
+            - The Off listening mode appears only when the earbuds explicitly allow it.
+            - Omarchy plugin 1.0.1 includes the new mode layout and feedback.
+
+            Tested with a physical pair of AirPods Pro 3 on Omarchy and with
+            simulated device reports for unavailable modes and timeouts.
+
+            ## Upgrading
+
+            Update the desktop app and daemon together for the Pro 3 fixes.
+            After upgrading, run `systemctl --user daemon-reload` followed by
+            `systemctl --user restart auricled auricle-agent` and reopen Auricle.
+            For the Omarchy widget, run `./install.sh update` inside a fresh
+            archive. This command updates only the widget.
+
             ## Auricle for Omarchy
 
             Control your AirPods from the built-in Omarchy bar. See charge
@@ -64,10 +84,6 @@ jobs:
             `./install.sh install` inside the extracted folder as your regular user.
             With auricled 2.1 or 2.2 already installed, use `auricle-omarchy-plugin.tar.gz`
             and `./install.sh plugin`. Check the three archives against `SHA256SUMS-omarchy`.
-
-            The plugin was tested on Omarchy 4.6.1 with simulated device data.
-            Auricle 2.2 reports Bluetooth adapter power and lets status panels
-            opt out of head motion events independently of the desktop client.
 
             [Watch the connection panel](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/docs/auricle-v2/media/pairing.mp4) · [Explore supported models](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/docs/auricle-v2/PRODUCT.md)
 

@@ -1,6 +1,7 @@
 package aap
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
@@ -10,6 +11,38 @@ import (
 
 	"golang.org/x/sys/unix"
 )
+
+func TestAdaptiveRenegotiatesOnlyOnPro3(t *testing.T) {
+	for _, pro3 := range []bool{false, true} {
+		pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_NONBLOCK|unix.SOCK_SEQPACKET, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := NewClient(os.NewFile(uintptr(pair[0]), "test"), slog.Default())
+		c.pro3 = pro3
+		defer c.file.Close()
+		defer unix.Close(pair[1])
+		expect := func(want []byte) {
+			t.Helper()
+			var buf [64]byte
+			n, err := unix.Read(pair[1], buf[:])
+			if err != nil || !bytes.Equal(buf[:n], want) {
+				t.Fatalf("expected %x, got %x, %v", want, buf, err)
+			}
+		}
+		if err := c.SetNoiseMode(NoiseModeAdaptive); err != nil {
+			t.Fatal(err)
+		}
+		if pro3 {
+			expect(SetSpecificFeatures())
+		}
+		expect(SetNoiseMode(NoiseModeAdaptive))
+		if err := c.SetNoiseMode(NoiseModeANC); err != nil {
+			t.Fatal(err)
+		}
+		expect(SetNoiseMode(NoiseModeANC))
+	}
+}
 
 func TestCancelPendingSession(t *testing.T) {
 	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_NONBLOCK|unix.SOCK_SEQPACKET, 0)

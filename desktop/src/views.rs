@@ -2,7 +2,7 @@ use super::*;
 use crate::design::*;
 use crate::segments::{SegmentIcon, Segments};
 use auricle_desktop::{
-    device::{NOISE, PARTS, Position, batteries, headset, parts, placement},
+    device::{PARTS, Position, batteries, headset, listening_modes, parts, placement},
     motion::*,
 };
 
@@ -90,19 +90,10 @@ impl Shell {
         };
         let pos = placement(d);
         let readings = batteries(d, d["connected"] == true);
-        let combined = !single
-            && pos[0] == pos[1]
-            && readings[0].live
-            && readings[1].live
-            && readings[0].level == readings[1].level
-            && readings[0].charging == readings[1].charging;
         let mut block = row().w_full().justify_around().flex_none().py(px(6.));
         for (i, b) in readings.into_iter().take(parts(d).len()).enumerate() {
             let target = b.level.unwrap_or(0) as f32;
             let amount = self.motion.value(PARTS[i], target, OBJECT).clamp(0., 100.);
-            if combined && i == 1 {
-                continue;
-            }
             let color = if !b.live {
                 p.muted
             } else if target
@@ -175,11 +166,7 @@ impl Shell {
                                     .gap(px(2.))
                                     .text_size(px(if small { 12. } else { 14. }))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .child(if combined && i == 0 {
-                                        self.tr("Earbuds", "Наушники")
-                                    } else {
-                                        labels[i]
-                                    })
+                                    .child(labels[i])
                                     .when(b.charging, |e| e.child(icon("bolt", 12., color))),
                             )
                             .when(!self.opts.hud, |e| {
@@ -195,21 +182,12 @@ impl Shell {
         block
     }
     fn noise(&mut self, p: Palette, d: &Value, w: f32, cx: &mut Context<Self>) -> Div {
-        let labels = if self.ru() {
-            ["Выкл.", "Прозрачность", "Адаптивный", "Подавление"]
-        } else {
-            ["Off", "Transparency", "Adaptive", "Cancellation"]
-        };
-        let modes = NOISE
-            .iter()
-            .enumerate()
-            .filter(|(_, k)| **k != "adaptive" || d["capabilities"]["adaptive_mode"] == true)
-            .filter(|(_, k)| **k != "off" || d["settings"]["allow_off"] != "off")
-            .collect::<Vec<_>>();
+        let modes = listening_modes(d).collect::<Vec<_>>();
         let n = modes.len() as f32;
         let unit = (w - 10.) / n;
         let mut bar = Segments::new("listening-mode");
-        for (idx, &k) in modes {
+        for (k, _) in modes {
+            let waiting = self.change.as_ref().is_some_and(|c| c.params["mode"] == k);
             let slot = col()
                 .w(px(unit))
                 .h_full()
@@ -220,7 +198,10 @@ impl Shell {
                 .child(
                     div()
                         .text_size(px(if unit < 104. { 10. } else { 13. }))
-                        .child(labels[idx]),
+                        .child(self.mode_label(k))
+                        .when(waiting, |el| {
+                            el.text_color(rgb(p.blue)).font_weight(FontWeight::SEMIBOLD)
+                        }),
                 );
             bar.push(
                 slot,
@@ -695,6 +676,13 @@ impl Render for Shell {
                     }),
             )
         }
+        if self.change.is_some() && !self.opts.hud {
+            head = head.child(
+                p.description(self.tr("Waiting for AirPods…", "Ждём ответ AirPods…"))
+                    .text_color(rgb(p.blue))
+                    .truncate(),
+            );
+        }
         if !self.opts.hud {
             head = head.child(
                 row()
@@ -703,6 +691,7 @@ impl Render for Shell {
                         self.state["devices"].as_array().is_some_and(|ds| {
                             ds.len() > 1 || !ds.is_empty() && self.device().is_null()
                         }) && self.workout.start == 0
+                            && self.change.is_none()
                             && !self.pending.values().any(|(m, _)| *m == "set_heart_rate"),
                         |el| {
                             el.child(
@@ -745,30 +734,6 @@ impl Render for Shell {
         if !(panel || self.opts.studio() && self.opts.page == 0) {
             shell = shell.child(self.bar(p, w, cx))
         }
-        let notice = if self.notice.is_empty() {
-            &self.link_error
-        } else {
-            &self.notice
-        };
-        if !notice.is_empty() && !self.opts.hud {
-            shell = shell.child(
-                row()
-                    .id("notice")
-                    .w(px(w))
-                    .px(px(14.))
-                    .py(px(7.))
-                    .bg(rgb(p.surface))
-                    .rounded(px(13.))
-                    .cursor_pointer()
-                    .child(p.description(notice.clone()).flex_1())
-                    .child(icon("close", 14., p.muted))
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        s.notice.clear();
-                        s.link_error.clear();
-                        cx.notify()
-                    })),
-            );
-        }
         let page = if panel { 0 } else { self.opts.page };
         let contents = match page {
             1 => self.spatial(p, cx),
@@ -788,30 +753,58 @@ impl Render for Shell {
         if self.motion.active {
             win.request_animation_frame()
         }
-        shell
-            .child(
-                col()
-                    .id(("scroll", page))
-                    .w_full()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .items_center()
-                    .child(
-                        div()
-                            .w(px(w))
-                            .flex_none()
-                            .pb(px(22.))
-                            .pt(px((1. - t) * 16.))
-                            .child(contents),
-                    ),
-            )
-            .opacity(
-                if self.product.starting() || self.opts.hud && self.hud_identity.is_null() {
-                    0.
-                } else {
-                    t
-                },
-            )
+        shell = shell.relative().child(
+            col()
+                .id(("scroll", page))
+                .w_full()
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .items_center()
+                .child(
+                    div()
+                        .w(px(w))
+                        .flex_none()
+                        .pb(px(22.))
+                        .pt(px((1. - t) * 16.))
+                        .child(contents),
+                ),
+        );
+        let notice = if self.notice.is_empty() {
+            &self.link_error
+        } else {
+            &self.notice
+        };
+        if !notice.is_empty() && !self.opts.hud {
+            shell = shell.child(
+                row()
+                    .id("notice")
+                    .absolute()
+                    .bottom(px(12.))
+                    .left(px((width - w) * 0.5))
+                    .border_1()
+                    .border_color(rgb(p.line))
+                    .w(px(w))
+                    .px(px(14.))
+                    .py(px(7.))
+                    .bg(rgb(p.surface))
+                    .rounded(px(13.))
+                    .cursor_pointer()
+                    .child(p.description(notice.clone()).flex_1())
+                    .child(icon("close", 14., p.muted))
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.notice.clear();
+                        s.link_error.clear();
+                        cx.notify()
+                    })),
+            );
+        }
+        shell.opacity(
+            if self.product.starting() || self.opts.hud && self.hud_identity.is_null() {
+                0.
+            } else {
+                t
+            },
+        )
     }
 }

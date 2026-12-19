@@ -308,9 +308,11 @@ class SegmentedControl(Gtk.Widget):
 
     def _on_click(self, _button: Gtk.Button, item_id: str) -> None:
         if item_id != self._active:
-            self.set_active_id(item_id)
             if self._on_changed is not None:
+                # The owner selects the segment after device confirmation.
                 self._on_changed(item_id)
+            else:
+                self.set_active_id(item_id)
 
     def _tick(self, value: float) -> None:
         self._thumb_t = value

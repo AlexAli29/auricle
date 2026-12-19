@@ -1,5 +1,5 @@
 Name:           auricle
-Version:        2.2.0
+Version:        2.2.1
 Release:        1%{?dist}
 Summary:        AirPods integration for Linux
 License:        MIT

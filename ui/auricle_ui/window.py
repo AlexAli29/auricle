@@ -120,6 +120,7 @@ class AuricleWindow(Adw.ApplicationWindow):
     def _on_connection(self, _client: AuricleClient, connected: bool) -> None:
         if not connected:
             self._devices = []
+            self._device_page.clear_device()
             self._update_switcher()
             self._stack.set_visible_child_name("offline")
 
@@ -129,6 +130,7 @@ class AuricleWindow(Adw.ApplicationWindow):
         self._update_switcher()
         device = self._selected_device()
         if device is None:
+            self._device_page.clear_device()
             self._stack.set_visible_child_name("no-device")
             return
         self._device_page.update(device)

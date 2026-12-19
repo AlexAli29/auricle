@@ -244,6 +244,19 @@ def main(args):
             fixture(reset=True)
             ipc(ID, "open")
             shot("ready")
+            # The last row is one full-width Adaptive button until Off is allowed.
+            click(845, 343)
+            time.sleep(.4)
+            d = fixture()["state"]["devices"][0]
+            assert d["noise_mode"] == "adaptive"
+            d["settings"]["allow_off"] = "on"
+            fixture(devices=[d])
+            shot("off-allowed")
+            click(845, 343)
+            time.sleep(.4)
+            assert fixture()["state"]["devices"][0]["noise_mode"] == "off"
+            fixture(reset=True)
+            time.sleep(.4)
             fixture(fault="reject")
             click(845, 305)
             shot("rejected")
@@ -254,8 +267,14 @@ def main(args):
             fixture(fault="silent")
             click(845, 305)
             shot("pending")
-            time.sleep(10)
+            time.sleep(3)
             shot("timeout")
+            # The error must leave the original button at the same coordinates.
+            fixture(fault="")
+            click(845, 305)
+            time.sleep(.4)
+            assert fixture()["state"]["devices"][0]["noise_mode"] == "transparency"
+            fixture(reset=True)
             fixture(fault="restart")
             time.sleep(1.2)
             d = fixture()["state"]["devices"][0]

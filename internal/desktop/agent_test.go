@@ -35,6 +35,18 @@ func TestPairedConnectionsOnly(t *testing.T) {
 	}
 }
 
+func TestOffProfileRequiresPermissionEvenWhenModeReadsOff(t *testing.T) {
+	d := ipc.DeviceState{AAPConnected: true, NoiseMode: "off"}
+	d.Capabilities.NoiseControl = true
+	p := profile{Noise: "off"}
+	for _, permission := range []string{"", "unknown", "off", "on"} {
+		d.Settings = map[string]string{"allow_off": permission}
+		if err := p.apply(t.Context(), d); (err == nil) != (permission == "on") {
+			t.Errorf("allow_off=%q, got %v", permission, err)
+		}
+	}
+}
+
 func TestPrioritiesAndExactMatches(t *testing.T) {
 	rules := map[string]profile{
 		"Calls": {Auto: true}, "Music": {Auto: true}, "Focus": {Auto: true, App: "player, studio"},

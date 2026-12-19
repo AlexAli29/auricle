@@ -146,7 +146,7 @@ func (d *Daemon) registerHandlers() {
 		if err := client.SetLevelSetting(identifier, *p.Value); err != nil {
 			return nil, &ipc.Error{Code: ipc.CodeInternal, Message: err.Error()}
 		}
-		d.scheduleRefreshBurst(strings.ToUpper(p.Address))
+		d.checkSetting(strings.ToUpper(p.Address), client, p.Key, *p.Value)
 		return nil, nil
 	})
 
@@ -226,7 +226,7 @@ func (d *Daemon) registerHandlers() {
 // A mode's cycle-mask bit is one less than its one-based AAP identifier.
 func (rt *deviceRuntime) supportsModes(mask int) bool {
 	return rt.model.Caps.NoiseControl &&
-		(mask&1 == 0 || rt.settings["allow_off"] != "off") &&
+		(mask&1 == 0 || rt.settings["allow_off"] == "on") &&
 		(mask&8 == 0 || rt.model.Caps.AdaptiveMode)
 }
 
@@ -271,7 +271,7 @@ func (d *Daemon) setBoolSetting(address, key string, enabled *bool) (any, *ipc.E
 	if err := client.SetBoolSetting(identifier, *enabled); err != nil {
 		return nil, &ipc.Error{Code: ipc.CodeInternal, Message: err.Error()}
 	}
-	d.scheduleRefreshBurst(strings.ToUpper(address))
+	d.checkSetting(strings.ToUpper(address), client, key, *enabled)
 	return nil, nil
 }
 

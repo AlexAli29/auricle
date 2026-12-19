@@ -3,6 +3,25 @@ use serde_json::{Value, json};
 pub const PARTS: [&str; 3] = ["left", "right", "case"];
 pub const NOISE: [&str; 4] = ["off", "transparency", "adaptive", "anc"];
 
+pub fn supports_noise_mode(d: &Value, mode: &str) -> bool {
+    d["capabilities"]["noise_control"] == true
+        && match mode {
+            // A provisional Off report during negotiation is not permission.
+            "off" => d["aap_connected"] == true && d["settings"]["allow_off"] == "on",
+            "adaptive" => d["capabilities"]["adaptive_mode"] == true,
+            "transparency" | "anc" => true,
+            _ => false,
+        }
+}
+
+/// Keep each mode's wire bit when earlier controls are hidden.
+pub fn listening_modes(d: &Value) -> impl Iterator<Item = (&'static str, u64)> + '_ {
+    NOISE
+        .into_iter()
+        .zip([1, 4, 8, 2])
+        .filter(move |(mode, _)| supports_noise_mode(d, mode))
+}
+
 pub fn catalog() -> &'static [Value] {
     static CATALOG: std::sync::OnceLock<Vec<Value>> = std::sync::OnceLock::new();
     CATALOG.get_or_init(|| {
@@ -162,6 +181,26 @@ pub fn waybar(state: &Value) -> Value {
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    #[test]
+    fn only_explicit_off_permission_adds_the_fourth_mode() {
+        let mut d = json!({"aap_connected":true, "noise_mode":"off",
+            "capabilities":{"noise_control":true,"adaptive_mode":true}});
+        let standard = [("transparency", 4), ("adaptive", 8), ("anc", 2)];
+        assert_eq!(listening_modes(&d).collect::<Vec<_>>(), standard);
+        for flag in [Value::Null, json!("unknown"), json!("off"), json!(true)] {
+            d["settings"] = json!({"allow_off":flag});
+            assert_eq!(listening_modes(&d).collect::<Vec<_>>(), standard);
+        }
+        d["settings"]["allow_off"] = json!("on");
+        assert_eq!(listening_modes(&d).next(), Some(("off", 1)));
+        assert_eq!(listening_modes(&d).count(), 4);
+        d["aap_connected"] = json!(false);
+        assert_eq!(listening_modes(&d).collect::<Vec<_>>(), standard);
+        d["capabilities"]["adaptive_mode"] = json!(false);
+        assert_eq!(listening_modes(&d).count(), 2);
+    }
+
     proptest! {
         #[test]
         fn charge_invariants(n in -128i64..300,present in any::<bool>(),online in any::<bool>()) {

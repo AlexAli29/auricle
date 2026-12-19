@@ -229,9 +229,11 @@ impl Segments {
         let mut weights = Vec::with_capacity(self.items.len());
         let mut lift = 0_f32;
         let group = self.key;
+        // Only local navigation follows the pointer. A device write can be
+        // rejected, so its marker always follows the last reported state.
         let drag = motion
             .preview
-            .filter(|(name, _)| *name == group)
+            .filter(|(name, _)| *name == group && matches!(group, "tab" | "profiles"))
             .map(|(_, idx)| idx);
         let grab = motion.value(&format!("grab:{group}"), drag.is_some() as u8 as f32, PRESS);
         for (index, item) in self.items.into_iter().enumerate() {

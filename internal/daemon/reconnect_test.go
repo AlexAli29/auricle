@@ -75,9 +75,20 @@ func TestModeGatesApplyToIndividualAndCycleWrites(t *testing.T) {
 		t.Fatal("rejected ANC and transparency")
 	}
 	rt.model.Caps.AdaptiveMode = true
+	for _, value := range []string{"", "unknown", "off"} {
+		rt.settings["allow_off"] = value
+		if rt.supportsModes(1) || rt.supportsModes(15) || !rt.supportsModes(14) {
+			t.Fatalf("unexpected modes with allow_off=%q", value)
+		}
+	}
 	rt.settings["allow_off"] = "on"
-	if !rt.supportsModes(15) {
+	if !rt.supportsModes(1) || !rt.supportsModes(15) {
 		t.Fatal("rejected supported cycle")
+	}
+	d := &Daemon{}
+	d.resetLiveState(&rt)
+	if rt.supportsModes(1) {
+		t.Fatal("Off permission survived a disconnect")
 	}
 }
 

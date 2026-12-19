@@ -20,6 +20,8 @@ type Client struct {
 	file   *os.File
 	log    *slog.Logger
 	events chan Event
+	pro3   bool
+	warm   bool
 
 	writeMu     sync.Mutex
 	lastRefresh atomic.Int64 // unix ms of the last accepted RequestRefresh
@@ -28,6 +30,18 @@ type Client struct {
 // Dial opens the L2CAP control channel to the device (which must already be
 // classic-connected via BlueZ) and performs the protocol handshake.
 func Dial(ctx context.Context, address string, log *slog.Logger, pro3 bool) (*Client, error) {
+	return dial(ctx, address, log, pro3, false)
+}
+
+// ReadbackSession reopens the Pro 3 control channel on an already active
+// audio connection. Ordinary connects and error retries use Dial instead.
+func ReadbackSession(ctx context.Context, address string, log *slog.Logger) (*Client, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+	defer cancel()
+	return dial(ctx, address, log, true, true)
+}
+
+func dial(ctx context.Context, address string, log *slog.Logger, pro3, warm bool) (*Client, error) {
 	mac, err := parseMAC(address)
 	if err != nil {
 		return nil, err
@@ -55,6 +69,8 @@ func Dial(ctx context.Context, address string, log *slog.Logger, pro3 bool) (*Cl
 		return nil, fmt.Errorf("connecting to AAP channel (PSM %#x): %w", PSM, err)
 	}
 	c := NewClient(os.NewFile(uintptr(fd), "l2cap:"+address), log)
+	c.pro3 = pro3
+	c.warm = warm
 	if err := c.init(ctx, pro3); err != nil {
 		c.file.Close()
 		return nil, err
@@ -110,6 +126,10 @@ func connect(ctx context.Context, fd int, sa unix.Sockaddr) error {
 // processed the handshake (observed behavior; matches other implementations).
 func (c *Client) init(ctx context.Context, pro3 bool) error {
 	hello := Handshake()
+	gap := 300 * time.Millisecond
+	if c.warm {
+		gap = 100 * time.Millisecond
+	}
 	if pro3 {
 		// AACP 1.3 service 4 publishes the extended sensor descriptors.
 		hello[6] = 3
@@ -117,7 +137,7 @@ func (c *Client) init(ctx context.Context, pro3 bool) error {
 	for i, pkt := range [][]byte{hello, SetSpecificFeatures(), RequestNotifications(), HostCapabilities()} {
 		if i > 0 {
 			select {
-			case <-time.After(300 * time.Millisecond):
+			case <-time.After(gap):
 			case <-ctx.Done():
 				return ctx.Err()
 			}
@@ -188,7 +208,11 @@ func (c *Client) Run(ctx context.Context) error {
 	for {
 		// A socket can remain open but silent after suspend or multipoint
 		// handover. Allow three missed five-second refreshes, then redial.
-		if err := c.file.SetReadDeadline(time.Now().Add(18 * time.Second)); err != nil {
+		timeout := 18 * time.Second
+		if first && c.warm {
+			timeout = 2 * time.Second
+		}
+		if err := c.file.SetReadDeadline(time.Now().Add(timeout)); err != nil {
 			return fmt.Errorf("AAP read deadline: %w", err)
 		}
 		n, err := c.file.Read(buf)
@@ -230,7 +254,20 @@ func (c *Client) Run(ctx context.Context) error {
 
 // SetNoiseMode switches the listening mode.
 func (c *Client) SetNoiseMode(mode NoiseMode) error {
+	if c.pro3 && mode == NoiseModeAdaptive {
+		// A Pro 3 can forget the feature mask while the audio link stays up.
+		// Refresh it before the write. The resulting report is the old mode.
+		if err := c.RequestMode(); err != nil {
+			return err
+		}
+	}
 	return c.send(SetNoiseMode(mode))
+}
+
+// RequestMode prompts a fresh listening-mode report on AirPods Pro 3.
+// Repeating the ordinary notification subscription only refreshes batteries.
+func (c *Client) RequestMode() error {
+	return c.send(SetSpecificFeatures())
 }
 
 // SetBoolSetting toggles a boolean device setting (e.g. conversation

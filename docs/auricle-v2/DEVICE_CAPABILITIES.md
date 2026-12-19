@@ -37,7 +37,8 @@ and [AirPods 5 and Max 2 product IDs](https://github.com/mooons/airpods-fw).
 
 Only show keys in the current session's `settings` and `levels`. Use
 `set_device_setting` with `{address,key,enabled}` or `set_device_level` with
-`{address,key,value}`. A successful send queues a fresh subscription.
+`{address,key,value}`. The daemon can refresh the subscription or
+[renew the Pro 3 control channel](../PROTOCOL.md#pro-3-mode-and-settings-readback-december-2026).
 Wait for an accessory-reported value in `state`. If no matching report
 arrives, the change remains unconfirmed. Missing keys are unsupported,
 including when the control channel is unavailable. No minimum firmware
@@ -52,9 +53,9 @@ versions have been verified locally for the new identifiers.
 | Pause and resume on one or both buds | MPRIS, auto_pause, auto_resume, pause_on_single_ear | Implemented in software. |
 | Microphone | microphone, 0x01 | Implemented. 0 auto, 1 right, 2 left. Separate from Linux source selection. |
 | Off, ANC, Transparency, Adaptive | set_noise_mode, 0x0D | Implemented for ANC models. Adaptive on Pro 2/3 and 4 ANC. |
-| Allow Off | allow_off, 0x34 | Implemented. May be restricted by hearing protection settings. |
+| Allow Off | allow_off, 0x34 | Off is available only when the connected accessory reports `allow_off: "on"`. A mode report by itself is insufficient. |
 | ANC with one bud | one_bud_anc, 0x1B | Implemented on reporting models. |
-| Adaptive strength | adaptive_strength, 0x2E | Implemented. 0–100 raw device scale, higher values request stronger cancellation. |
+| Adaptive strength | adaptive_strength, 0x2E | 0–100 raw device scale. The tested Pro 3 reported 0, 50 or 100. The desktop and Omarchy clients offer these steps on Pro 3 when a reported value matches this scale. |
 | Conversation Awareness, Personalized Volume | conversation_awareness 0x28, adaptive_volume 0x26 | Implemented on reporting models. |
 | Loud Sound Reduction, transparency tuning, Conversation Boost, hearing aid and sound adaptation | Additional service, model and region requirements | Not implemented. No hearing protection claims. |
 | Press and hold cycle | listening_modes, 0x1A in control packet | Implemented. Select at least two bits. Off 1, ANC 2, Transparency 4, Adaptive 8. |
@@ -83,7 +84,7 @@ and its [Android device settings](https://github.com/librepods-org/librepods/tre
 
 ## Linux playback controls
 
-**Simulator verified** with a temporary pactl double. Requires PulseAudio
+Tested with a temporary pactl double and one AirPods Pro 3 pair. Requires PulseAudio
 or PipeWire Pulse and [pactl JSON support](https://man.archlinux.org/man/pactl.1.en).
 All calls require a paired, connected accessory by Bluetooth `address`.
 `get_audio_controls` reads its card and stereo output. `set_audio_codec`
@@ -96,4 +97,6 @@ sink lacks distinct left/right volumes or both levels are zero. Balance
 preserves the peak channel volume, channel order and mute state. There is no
 fallback to the default output. Tests in `internal/audio/controls_test.go`
 exercise unavailable profiles, unrelated devices, reversed channels, mono
-and silent outputs. Live profile changes were not attempted.
+and silent outputs. Live checks covered A2DP → HFP → A2DP and a small
+balance change. The original stereo volume, centered balance and default
+output were verified after restoration. No microphone audio was recorded.

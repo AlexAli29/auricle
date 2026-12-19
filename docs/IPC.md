@@ -67,7 +67,13 @@ device's Bluetooth address from the current snapshot.
 | `get_diagnostics` | none | Object with `checks` array of id, title, status (ok, warn, fail) and detail |
 
 See [device capabilities](auricle-v2/DEVICE_CAPABILITIES.md) for identifiers,
-enum ranges and masks. Numeric levels include enumerations as well as
+enum ranges and masks. Offer the Off listening mode only when the current
+accessory reports `settings.allow_off == "on"`. The same rule applies
+to saved profiles and the `0x01` bit of `levels.listening_modes`. A provisional
+`noise_mode` of `off` does not grant permission. Spatial audio has its
+own independent Off control.
+
+Numeric levels include enumerations as well as
 percentages. AudioControls contains the exact A2DP profile IDs in `codecs`,
 active `codec` (empty outside A2DP) and optional `balance`. Balance zero
 means centered. Omission means unavailable.
@@ -96,7 +102,7 @@ identifies the service build independently of the desktop version.
 
 ```json
 {
-  "daemon_version": "2.2.0",
+  "daemon_version": "2.2.1",
   "bluetooth_powered": true,
   "devices": [{
     "address": "AA:BB:CC:DD:EE:FF",

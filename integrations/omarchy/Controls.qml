@@ -133,7 +133,8 @@ Item {
       spacing: Style.space(10)
       PanelHero {
         title: root.device?.name || "Auricle"
-        meta: root.t(root.status) + (root.connected && Model.wear(root.device) ? " · " + root.t(Model.wear(root.device)) : "")
+        meta: root.pending ? root.t("waiting") :
+          root.t(root.status) + (root.connected && Model.wear(root.device) ? " · " + root.t(Model.wear(root.device)) : "")
         iconComponent: PodsIcon { ink: Commons.Color.foreground; width: root.fonts.display; height: width }
         trailingControl: PanelActionButton {
           iconText: "󰏌"
@@ -161,7 +162,7 @@ Item {
         }
       }
       Copy {
-        visible: !!root.api?.issue || !!root.api?.missingApp
+        visible: !feedback.visible && (!!root.api?.issue || !!root.api?.missingApp)
         color: Commons.Color.urgent
         text: root.t(root.api?.missingApp ? "missingApp" : root.api?.issue || "")
       }
@@ -216,10 +217,23 @@ Item {
         onPicked: choice => root.submit("set_noise_mode", {mode:choice})
       }
       Column {
+        id: strength
         width: parent.width
         visible: root.control && root.device.noise_mode === "adaptive" && Number.isInteger(root.device.levels?.adaptive_strength)
+        readonly property bool stepped: Model.steppedStrength(root.device)
         PanelSectionHeader { text: root.t("strength") }
+        Choices {
+          width: parent.width
+          options: strength.stepped ? ["strength0","strength50","strength100"] : []
+          strings: root.strings
+          current: "strength" + root.device?.levels?.adaptive_strength
+          waiting: root.pending?.params.key === "adaptive_strength" ? "strength" + root.pending.params.value : ""
+          busy: !!root.pending
+          onPicked: choice => root.submit("set_device_level", {key:"adaptive_strength",value:Number(choice.slice(8))})
+        }
         PanelSlider {
+          visible: !strength.stepped
+          enabled: !root.pending
           width: parent.width
           bar: root.host.bar
           integer: true
@@ -330,6 +344,46 @@ Item {
           }
         }
       }
+    }
+  }
+
+  // Keep the controls in place so a retry hits the same button, even when
+  // the user has scrolled down to a setting below the mode buttons.
+  BorderSurface {
+    id: feedback
+    visible: root.connected && !root.api?.missingApp && !!root.api?.issue && root.api.issue !== "install"
+    anchors.bottom: parent.bottom
+    width: parent.width
+    height: Math.max(message.implicitHeight, dismiss.height) + Style.space(14)
+    color: Commons.Color.background
+    radius: Style.cornerRadius
+    borderSpec: Border.controlSpec("normal", Commons.Color.urgent, Commons.Color.accent)
+    MouseArea {
+      anchors.fill: parent
+      onClicked: root.api.issue = ""
+      cursorShape: Qt.PointingHandCursor
+    }
+    Copy {
+      id: message
+      anchors.verticalCenter: parent.verticalCenter
+      x: Style.space(10)
+      width: Math.max(0, dismiss.x - x - Style.space(6))
+      text: root.t(root.api?.issue || "")
+      Accessible.role: Accessible.StaticText
+      Accessible.name: text
+    }
+    PanelActionButton {
+      id: dismiss
+      anchors.right: parent.right
+      anchors.rightMargin: Style.space(6)
+      anchors.verticalCenter: parent.verticalCenter
+      iconText: "×"
+      focusable: true
+      tooltipText: root.t("dismiss")
+      Accessible.role: Accessible.Button
+      Accessible.name: tooltipText
+      Accessible.onPressAction: clicked()
+      onClicked: root.api.issue = ""
     }
   }
 }

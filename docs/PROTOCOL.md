@@ -33,9 +33,10 @@ Order matters; the accessory ignores everything until the handshake.
 | notifications | `04 00 04 00 0F 00 FF FF FF FF` | subscribe; safe to re-send any time |
 | host capabilities | `04 00 04 00 29 00 FF FF FF FF FF FF FF FF` | as Apple hosts do |
 
-Auricle spaces the first packets ~300 ms apart and re-sends the
+On a normal connection Auricle spaces the first packets ~300 ms apart and re-sends the
 notification request (up to 3×, 2 s apart) until the first inbound frame
-arrives.
+arrives. A short Pro 3 settings readback on an existing audio connection
+uses 100 ms gaps and a two-second first-frame timeout.
 
 ## Inbound frames Auricle decodes
 
@@ -43,7 +44,7 @@ arrives.
 |---|---|---|
 | 0x0004 | battery | `count`, then per component: `id 01 level status 01` — id: 01 headset, 02 right, 04 left, 08 case; status: 01 charging, 02 discharging, 04 disconnected |
 | 0x0006 | ear detection | `primary secondary` — 00 in ear, 01 out, 02 in case, 03 disconnected. Left/right attribution is NOT carried; buds swap primary dynamically |
-| 0x0009 | setting echo | `identifier value …` — sent after subscribe and on every change (including our own writes) |
+| 0x0009 | setting report | `identifier value …` — the accessory may only report some settings at session start |
 | 0x0019 | stem press | `press bud` — 05 single / 06 double / 07 triple / 08 long; 01 left / 02 right |
 | 0x001D | device info | NUL-separated UTF-8 strings: name, model number, manufacturer, serial, firmware… (preamble length varies; names may contain non-ASCII) |
 | 0x004B | conversation awareness | `02 00 01 level` — 01/02 speaking, 03 stopped |
@@ -61,6 +62,21 @@ Control commands are fixed 11 bytes:
 | 0x0A | ear detection toggle |
 
 Rename: `04 00 04 00 1A 00 01 <len> 00 <utf-8 name>`.
+
+## Pro 3 mode and settings readback (December 2026)
+
+On one tested pair, feature negotiation could yield Off followed by
+Adaptive. Repeating 0x4D prompted a fresh listening mode report. Auricle
+refreshes the feature mask before requesting Adaptive and allows 425 ms
+for a provisional Off report to settle. A persistent Off is still reported.
+During a one-bud transition the other modes settle for 100 ms.
+
+Repeating 0x0F refreshed batteries but did not confirm Conversation
+Awareness, volume swipe or adaptive strength. When an echo is missing
+after 450 ms, Auricle can renew the accessory channel once to read
+its initial settings. It leaves the Bluetooth audio connection up,
+skips renewal during a workout or active head tracking, and never
+repeats the write. Clients wait for the requested value in device state.
 
 ## Live findings (July 2026, this repository)
 

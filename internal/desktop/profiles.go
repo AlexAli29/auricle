@@ -117,7 +117,7 @@ func (p profile) apply(ctx context.Context, d ipc.DeviceState) error {
 		}
 		if !d.Capabilities.NoiseControl ||
 			p.Noise == "adaptive" && !d.Capabilities.AdaptiveMode ||
-			p.Noise == "off" && d.Settings["allow_off"] == "off" {
+			p.Noise == "off" && d.Settings["allow_off"] != "on" {
 			return errors.New("unsupported listening mode")
 		}
 		if !d.AAPConnected {

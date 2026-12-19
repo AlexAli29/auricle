@@ -89,6 +89,12 @@ type deviceRuntime struct {
 	aapConnected bool
 	aapClient    *aap.Client
 	aapCancel    context.CancelFunc
+	// Renew only the control channel for a silent settings write. Access
+	// to this callback and the readback timers is serialized by Daemon.mu.
+	renewControl  func()
+	settingCheck  *time.Timer
+	modeCheck     *time.Timer
+	modeCandidate aap.NoiseMode
 	// awaitingFirstReport marks a fresh AAP session: the next battery frame
 	// triggers the "connected" notification. Inferring this from battery
 	// values breaks after the first connection because levels are retained
@@ -395,6 +401,7 @@ func (d *Daemon) handleDeviceRemoved(dev bluetooth.Device) {
 		return
 	}
 	cancel = rt.aapCancel
+	rt.stopChecks()
 	rt.clearWorkout()
 	delete(d.devices, key)
 	d.mu.Unlock()
@@ -407,6 +414,7 @@ func (d *Daemon) handleDeviceRemoved(dev bluetooth.Device) {
 // resetLiveState clears everything only valid while connected. Battery is
 // kept (last known values are still useful), but live indicators reset.
 func (d *Daemon) resetLiveState(rt *deviceRuntime) {
+	rt.stopChecks()
 	rt.clearWorkout()
 	rt.heartService, rt.heartDisabled = 0, false
 	rt.aapConnected = false
@@ -431,9 +439,25 @@ func (d *Daemon) resetLiveState(rt *deviceRuntime) {
 func (d *Daemon) runAAPSession(ctx context.Context, key string, pro3 bool) {
 	backoff := 2 * time.Second
 	const maxBackoff = 30 * time.Second
+	var replacing *deviceRuntime
 	for ctx.Err() == nil {
-		client, err := aap.Dial(ctx, key, d.log, pro3)
+		var client *aap.Client
+		var err error
+		if replacing != nil {
+			client, err = aap.ReadbackSession(ctx, key, d.log)
+		} else {
+			client, err = aap.Dial(ctx, key, d.log, pro3)
+		}
 		if err != nil {
+			if replacing != nil {
+				d.mu.Lock()
+				if d.devices[key] == replacing && ctx.Err() == nil {
+					d.resetLiveState(replacing)
+				}
+				d.mu.Unlock()
+				replacing = nil
+				d.broadcastState()
+			}
 			d.log.Warn("AAP dial failed", "address", key, "err", err, "retry_in", backoff)
 			select {
 			case <-ctx.Done():
@@ -447,20 +471,31 @@ func (d *Daemon) runAAPSession(ctx context.Context, key string, pro3 bool) {
 		// aapConnected stays false until the device actually sends a frame:
 		// some firmware accepts the channel but never speaks, and the UI
 		// must reflect that honestly ("limited info").
+		session, stopSession := context.WithCancel(ctx)
+		replacing = nil
 		d.mu.Lock()
 		if rt := d.devices[key]; rt != nil && ctx.Err() == nil && rt.bt.Connected && rt.bt.Paired {
 			rt.aapClient = client
+			if pro3 {
+				rt.renewControl = func() {
+					rt.stopChecks()
+					replacing = rt
+					rt.aapClient = nil
+					stopSession()
+				}
+			}
 		}
 		d.mu.Unlock()
 		d.broadcastState()
 
 		runErr := make(chan error, 1)
-		go func() { runErr <- client.Run(ctx) }()
+		go func() { runErr <- client.Run(session) }()
 		for ev := range client.Events() {
 			backoff = 2 * time.Second
 			d.handleAAPEvent(key, client, ev)
 		}
 		err = <-runErr
+		stopSession()
 
 		d.mu.Lock()
 		// Guard against clobbering a replacement session that started
@@ -469,6 +504,16 @@ func (d *Daemon) runAAPSession(ctx context.Context, key string, pro3 bool) {
 			d.resetLiveState(rt)
 		}
 		d.mu.Unlock()
+		if replacing != nil {
+			// Keep the last confirmed readings during a deliberate, brief
+			// refresh. Never disconnect BlueZ or replay the setting write.
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(100 * time.Millisecond):
+				continue
+			}
+		}
 		d.broadcastState()
 
 		if ctx.Err() == nil {
@@ -582,7 +627,13 @@ func (d *Daemon) handleAAPEvent(key string, client *aap.Client, ev aap.Event) {
 			}
 		}
 		if mode, isNoise := ev.Setting.NoiseMode(); isNoise {
-			rt.noiseMode = mode
+			if d.observeMode(key, rt, client, mode) {
+				go func() {
+					if err := client.RequestMode(); err != nil {
+						d.log.Debug("listening mode readback failed", "err", err)
+					}
+				}()
+			}
 		}
 		if name, known := aap.LevelSettingName(ev.Setting.Identifier); known &&
 			aap.ValidLevel(ev.Setting.Identifier, int(ev.Setting.Value)) {

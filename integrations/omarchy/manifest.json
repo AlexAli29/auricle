@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.alexali29.auricle",
   "name": "Auricle",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "AlexAli29",
   "description": "AirPods batteries, listening modes and playback with the local Auricle service",
   "kinds": [

@@ -23,7 +23,7 @@ device = dict(address=address, paired=True, connected=True, name="AirPods Pro 3"
               settings=dict(conversation_awareness="on", adaptive_volume="off",
                             ear_detection="on", one_bud_anc="off"),
               capabilities=dict(noise_control=True, adaptive_mode=True, head_tracking=True))
-state = dict(daemon_version="2.2.0", devices=[device], bluetooth_powered=True,
+state = dict(daemon_version="2.2.1", devices=[device], bluetooth_powered=True,
              spatial=dict(available=True, active=False, mode="off"))
 initial = copy.deepcopy(state)
 clients = set()

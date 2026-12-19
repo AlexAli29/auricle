@@ -98,6 +98,7 @@ Item {
     issue = ""
     pending = {id:request, address:selected, method:method, params:params, next:nextProfile,
                access:device.aap_connected, accepted:false}
+    deadline.interval = Model.confirmationTimeout(method)
     deadline.restart()
   }
 
@@ -260,8 +261,11 @@ Item {
   Timer { id: retry; onTriggered: link.active = root.socketPath !== "" }
   Timer {
     id: deadline
-    interval: 10000
-    onTriggered: { root.clearPending(); root.issue = "timeout" }
+    onTriggered: {
+      if (!root.pending) return
+      root.issue = Model.timeoutIssue(root.pending)
+      root.clearPending()
+    }
   }
   Timer {
     id: expire

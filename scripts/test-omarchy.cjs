@@ -12,6 +12,36 @@ const other = '02:00:00:00:00:02';
 const live = {address, paired:true, connected:true, aap_connected:true};
 const catalog = require('../internal/airpods/models.json');
 
+test('Pro 3 strength, pending feedback and timeouts follow device reports', () => {
+  const device = {...live, model_id:'pro-3', levels:{adaptive_strength:50}, noise_mode:'off'};
+  assert.deepEqual([0,25,50,75,100].map(value =>
+    model.steppedStrength({...device,levels:{adaptive_strength:value}})), [true,false,true,false,true]);
+  assert.equal(model.steppedStrength({...device,model_id:'pro-2'}),false);
+  const request={address,method:'set_noise_mode',params:{mode:'adaptive'}};
+  assert.equal(model.matches(request,device),false);
+  assert.equal(model.matches(request,{...device,noise_mode:'adaptive'}),true);
+  assert.equal(model.confirmationTimeout(request.method),3000);
+  assert.equal(model.timeoutIssue(request),'adaptiveTimeout');
+  assert.equal(model.timeoutIssue({...request,params:{mode:'off'}}),'offUnavailable');
+  assert.equal(model.confirmationTimeout('set_device_level'),5000);
+  assert.equal(model.confirmationTimeout('connect_device'),10000);
+});
+
+test('Off needs an explicit permission for both buttons and saved profiles', () => {
+  const d = {...live,model_id:'pro-3',capabilities:{noise_control:true,adaptive_mode:true},noise_mode:'off'};
+  const prefs = JSON.stringify({profiles:{[address]:{Music:{noise:'off'}}}});
+  for (const setting of [undefined, null, {}, {allow_off:'off'}, {allow_off:'unknown'}, {allow_off:true}]) {
+    d.settings = setting;
+    assert.deepEqual([...model.modes(d)],['anc','transparency','adaptive']);
+    assert.equal(model.profiles(prefs,d).length,0);
+  }
+  d.settings = {allow_off:'on'};
+  assert.deepEqual([...model.modes(d)],['anc','transparency','adaptive','off']);
+  assert.equal(model.profiles(prefs,d).length,1);
+  d.aap_connected = false;
+  assert.equal(model.modes(d).length,0);
+});
+
 test('the catalogue and device reports bound listening controls', () => {
   for (const item of catalog) {
     const d = {...live, model_kind:item.kind, model_id:item.id, capabilities:item.capabilities};
@@ -71,6 +101,7 @@ test('no system speaker, input, stream or ambiguous address can take a volume wr
 test('limit untrusted data and keep local profiles address-specific', () => {
   assert.ok(model.supported('2.1.0'));
   assert.ok(model.supported('2.2.0'));
+  assert.ok(model.supported('2.2.1'));
   assert.ok(!model.supported('0.1.0'));
   assert.ok(!model.supported('3.0.0'));
   assert.equal(model.devices({devices:Array(65).fill(live)}),null);

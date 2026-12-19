@@ -34,8 +34,24 @@ function modes(d) {
   if (!d?.aap_connected || !d.capabilities?.noise_control) return []
   const list = ["anc","transparency"]
   if (d.capabilities.adaptive_mode) list.push("adaptive")
-  if (d.settings?.allow_off !== "off") list.push("off")
+  if (d.settings?.allow_off === "on") list.push("off")
   return list
+}
+
+function steppedStrength(d) {
+  return d?.model_id === "pro-3" && [0,50,100].includes(d.levels?.adaptive_strength)
+}
+
+function confirmationTimeout(method) {
+  if (method === "set_noise_mode") return 3000
+  if (method === "set_device_setting" || method === "set_device_level") return 5000
+  return 10000
+}
+
+function timeoutIssue(request) {
+  if (request?.method !== "set_noise_mode") return "timeout"
+  if (request.params.mode === "off") return "offUnavailable"
+  return request.params.mode === "adaptive" ? "adaptiveTimeout" : "modeTimeout"
 }
 
 function battery(d, key) {

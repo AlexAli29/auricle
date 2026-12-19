@@ -1,5 +1,5 @@
 //! Development-only fixtures. No device, filesystem writes or audio commands.
-use crate::device::{headset, model, parts};
+use crate::device::{headset, model, parts, supports_noise_mode};
 use crate::ipc::{self, Event};
 use anyhow::Result;
 use serde_json::{Value, json};
@@ -64,7 +64,11 @@ pub fn select_model(state: &mut Value, id: &str) {
     }
     if caps["noise_control"] == true {
         d["noise_mode"] = json!("anc");
-        d["settings"]["allow_off"] = json!("on");
+        d["settings"]["allow_off"] = json!(if matches!(id, "pro-2" | "pro-2-usbc" | "pro-3") {
+            "off"
+        } else {
+            "on"
+        });
         if !headset(&d) {
             d["settings"]["one_bud_anc"] = json!("off");
         }
@@ -109,11 +113,7 @@ pub fn change(state: &mut Value, settings: &mut Value, method: &str, p: &Value) 
                 }
             }
         }
-        "set_noise_mode"
-            if d["capabilities"]["noise_control"] != true
-                || (p["mode"] == "adaptive" && d["capabilities"]["adaptive_mode"] != true)
-                || (p["mode"] == "off" && d["settings"]["allow_off"] == "off") =>
-        {
+        "set_noise_mode" if !supports_noise_mode(d, p["mode"].as_str().unwrap_or_default()) => {
             return Value::Null;
         }
         "set_noise_mode" => d["noise_mode"] = p["mode"].clone(),

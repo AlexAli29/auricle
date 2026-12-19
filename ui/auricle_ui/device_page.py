@@ -77,13 +77,12 @@ class DevicePage(Gtk.Box):
         self._window = window
         self._address: str | None = None
         self._badge_variant: tuple[str, str] | None = None
-        # Optimistic noise selection: hold the user's choice against state
-        # events generated before the daemon applied it (ear/battery events
-        # are frequent), otherwise the thumb visibly snaps back and forth.
-        self._pending_noise: str | None = None
-        self._pending_noise_expiry = 0.0
-        # key -> (requested value, expiry) while a write is in flight.
-        self._pending_settings: dict[str, tuple[str, float]] = {}
+        self._device: dict = {}
+        # One accessory write at a time. A successful IPC reply only
+        # acknowledges delivery, so keep the last device report on screen.
+        self._pending: tuple[str, str, str | int] | None = None
+        self._accepted = False
+        self._deadline = 0
         self._syncing_settings = False
         self._level_timers: dict[str, int] = {}
 
@@ -279,16 +278,76 @@ class DevicePage(Gtk.Box):
 
     # -- state ------------------------------------------------------------
 
+    def clear_device(self) -> None:
+        """Discard deferred writes before a disconnect or device change."""
+        for source in self._level_timers.values():
+            GLib.source_remove(source)
+        self._level_timers.clear()
+        if self._pending:
+            self._finish_change("Connection changed before AirPods confirmed.")
+        self._address = None
+        self._device = {}
+
+    def _finish_change(self, error: str = "") -> None:
+        if self._deadline:
+            GLib.source_remove(self._deadline)
+            self._deadline = 0
+        self._pending = None
+        self._accepted = False
+        if error:
+            self._window.show_toast(error)
+
+    def _request_change(self, method: str, params: dict, group: str,
+                        key: str, value: str | int) -> None:
+        if not self._address or self._pending or not self._device.get("aap_connected"):
+            return
+        change = (group, key, value)
+        self._pending = change
+
+        def expired() -> bool:
+            self._deadline = 0
+            if key == "noise_mode":
+                title = next(label for mode, label, _ in _NOISE_MODES if mode == value)
+                message = f"AirPods did not confirm {title}. Showing the last reported mode."
+            else:
+                message = "AirPods did not confirm the change. Showing the last reported value."
+            self._finish_change(message)
+            self.update(self._device)
+            return GLib.SOURCE_REMOVE
+
+        def done(_result: object, error: dict | None) -> None:
+            if self._pending is not change:
+                return
+            if error is not None:
+                self._finish_change(error.get("message") or "Could not change setting")
+            else:
+                self._accepted = True
+            self.update(self._device)
+
+        self._deadline = GLib.timeout_add(3000 if key == "noise_mode" else 5000, expired)
+        self.update(self._device)
+        self._client.call(method, {"address": self._address, **params}, done)
+
     def update(self, device: dict) -> None:
         """Refresh every widget from a device dict (single source of truth)."""
+        connected = bool(device.get("connected"))
+        aap = bool(device.get("aap_connected"))
+        if self._address != device.get("address") or not connected or not aap:
+            self.clear_device()
         self._address = device.get("address")
+        self._device = device
+        if self._pending and self._accepted:
+            group, key, target = self._pending
+            report = (device.get(group) or {}) if group else device
+            if report.get(key) == target:
+                self._finish_change()
         self._name_label.set_label(device.get("name") or "AirPods")
         self._art.update_state(device)
 
-        connected = bool(device.get("connected"))
         connecting = bool(device.get("connecting"))
-        aap = bool(device.get("aap_connected"))
-        if connected:
+        if self._pending:
+            status = "Waiting for AirPods…"
+        elif connected:
             status = "Connected"
         elif connecting:
             status = "Connecting…"
@@ -302,6 +361,10 @@ class DevicePage(Gtk.Box):
             "connected" if connected else "disconnected")
 
         if connected:
+            enabled = aap and not self._pending
+            self._noise_control.set_sensitive(enabled)
+            for control in (*self._setting_rows.values(), *self._level_rows.values()):
+                control.set_sensitive(enabled)
             battery = device.get("battery") or {}
             single = device.get("model_kind") == "airpods_max"
             self._left_cell.set_tooltip_text("Headphones" if single else "Left earbud")
@@ -362,13 +425,12 @@ class DevicePage(Gtk.Box):
             return
         self._noise_control.set_item_visible(
             "adaptive", bool(capabilities.get("adaptive_mode")))
+        allow_off = (bool(device.get("aap_connected"))
+                     and (device.get("settings") or {}).get("allow_off") == "on")
+        self._noise_control.set_item_visible("off", allow_off)
         mode = device.get("noise_mode", "unknown")
-        if self._pending_noise is not None:
-            if mode == self._pending_noise \
-                    or time.monotonic() > self._pending_noise_expiry:
-                self._pending_noise = None
-            else:
-                mode = self._pending_noise
+        if mode == "off" and not allow_off:
+            mode = None
         self._noise_control.set_active_id(
             mode if mode in ("off", "transparency", "adaptive", "anc")
             else None)
@@ -384,14 +446,9 @@ class DevicePage(Gtk.Box):
             if state not in ("on", "off"):
                 continue
             any_shown = True
-            pending = self._pending_settings.get(key)
-            if pending is not None:
-                if state == pending[0] or time.monotonic() > pending[1]:
-                    self._pending_settings.pop(key, None)
-                else:
-                    continue  # hold the user's choice until it is confirmed
             self._syncing_settings = True
             try:
+                switch.set_state(state == "on")
                 switch.set_active(state == "on")
             finally:
                 self._syncing_settings = False
@@ -403,12 +460,8 @@ class DevicePage(Gtk.Box):
             if not isinstance(value, int):
                 continue
             any_shown = True
-            pending = self._pending_settings.get(key)
-            if pending is not None:
-                if time.monotonic() > pending[1]:
-                    self._pending_settings.pop(key, None)
-                else:
-                    continue  # the user is dragging; do not fight them
+            if key in self._level_timers or (self._pending and self._pending[:2] == ("levels", key)):
+                continue
             self._syncing_settings = True
             try:
                 scale.set_value(value)
@@ -422,19 +475,9 @@ class DevicePage(Gtk.Box):
                             key: str) -> bool:
         if self._syncing_settings or self._address is None:
             return False
-        self._pending_settings[key] = ("on" if active else "off",
-                                       time.monotonic() + 3.0)
-
-        def done(_result: object, error: dict | None) -> None:
-            if error is not None:
-                self._pending_settings.pop(key, None)
-                self._window.show_toast(
-                    error.get("message", "Could not change setting"))
-
-        self._client.call("set_device_setting",
-                          {"address": self._address, "key": key,
-                           "enabled": active}, done)
-        return False
+        self._request_change("set_device_setting", {"key": key, "enabled": active},
+                             "settings", key, "on" if active else "off")
+        return True
 
     def _on_spatial_toggled(self, _switch: Gtk.Switch, active: bool) -> bool:
         if self._syncing_settings or self._address is None:
@@ -497,7 +540,6 @@ class DevicePage(Gtk.Box):
             return
         # Debounce: dragging a slider emits continuously, and each write is
         # a frame on the accessory's control channel.
-        self._pending_settings[key] = ("", time.monotonic() + 3.0)
         if source := self._level_timers.pop(key, 0):
             GLib.source_remove(source)
 
@@ -505,34 +547,14 @@ class DevicePage(Gtk.Box):
             self._level_timers.pop(key, None)
             value = int(round(scale.get_value()))
 
-            def done(_result: object, error: dict | None) -> None:
-                if error is not None:
-                    self._pending_settings.pop(key, None)
-                    self._window.show_toast(
-                        error.get("message", "Could not change setting"))
-
-            self._client.call("set_device_level",
-                              {"address": self._address, "key": key,
-                               "value": value}, done)
+            self._request_change("set_device_level", {"key": key, "value": value},
+                                 "levels", key, value)
             return GLib.SOURCE_REMOVE
 
         self._level_timers[key] = GLib.timeout_add(250, flush)
 
-
     def _on_noise_selected(self, mode: str) -> None:
-        if self._address is None:
-            return
-        self._pending_noise = mode
-        self._pending_noise_expiry = time.monotonic() + 3.0
-
-        def done(_result: object, error: dict | None) -> None:
-            if error is not None:
-                self._pending_noise = None
-                self._window.show_toast(
-                    error.get("message", "Request failed"))
-
-        self._client.call("set_noise_mode",
-                          {"address": self._address, "mode": mode}, done)
+        self._request_change("set_noise_mode", {"mode": mode}, "", "noise_mode", mode)
 
     def _on_connect(self, _button: Gtk.Button) -> None:
         if self._address is not None:
