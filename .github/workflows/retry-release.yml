@@ -1,0 +1,25 @@
+name: Retry v2.1.0 after runtime fetch failed
+
+on:
+  push:
+    branches: [codex/retry-release-v2.1.0]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    if: github.event.created && github.repository == 'AlexAli29/auricle' && github.actor == 'AlexAli29'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Retry only failed jobs in the original tag run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=50524559981
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e '
+            .head_sha == "2747a24773e873b4fd97cb2afc6dfe3437060e38" and
+            .head_branch == "v2.1.0" and .path == ".github/workflows/release.yml" and
+            .run_attempt == 1 and .conclusion == "failure"'
+          gh run rerun "$run" --failed --repo "$GITHUB_REPOSITORY"
