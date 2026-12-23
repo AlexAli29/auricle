@@ -2,14 +2,49 @@ package aap
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/hex"
 	"testing"
 )
 
 func sensorReport(seq, service uint64, p []byte) []byte {
+	return sensorReportWithType(seq, 3, service, p)
+}
+
+func sensorReportWithType(seq, kind, service uint64, p []byte) []byte {
 	cmd := append(protoVarint(1, service), protoBytes(3, p)...)
-	body := append(protoVarint(1, seq), protoVarint(2, 3)...)
+	body := append(protoVarint(1, seq), protoVarint(2, kind)...)
 	return headFrame(append(body, protoBytes(7, cmd)...))
+}
+
+func TestPro3MotionResponse(t *testing.T) {
+	p := make([]byte, 58)
+	p[0] = 1
+	binary.LittleEndian.PutUint64(p[1:], 8_123_456_789_012)
+	p[26], p[27], p[38] = 0xd3, 0xff, 27
+	for _, seq := range []uint64{17, 129, 16385} {
+		ev, err := Parse(sensorReportWithType(seq, 1, 16, p))
+		if err != nil || ev == nil || ev.Head == nil {
+			t.Fatalf("missing motion for sequence %d: %+v %v", seq, ev, err)
+		}
+		rate, ok := ev.Head.YawRate()
+		if !ok || rate != -45 || ev.Head.Sequence != seq || ev.Head.SensorNS != 8_123_456_789_012 || ev.Head.Axes[0] != 27 {
+			t.Fatalf("wrong sample %+v", ev.Head)
+		}
+	}
+	heart := make([]byte, 18)
+	heart[1], heart[15] = 82, 16
+	for _, pkt := range [][]byte{
+		headFrame([]byte{8, 17, 16, 1, 74, 2, 8, 16}), // status on the same session
+		sensorReportWithType(17, 2, 16, p),
+		sensorReportWithType(17, 1, 16, p[:57]),
+		sensorReportWithType(17, 1, 19, heart),
+		sensorReportWithType(17, 1, 20, heart),
+	} {
+		if ev, _ := Parse(pkt); ev != nil && (ev.Head != nil || ev.Heart != nil) {
+			t.Fatalf("accepted non-motion response %x", pkt)
+		}
+	}
 }
 
 func TestMotionDoesNotShiftWhenSequenceGrows(t *testing.T) {
@@ -97,4 +132,19 @@ func FuzzSensorEnvelope(f *testing.F) {
 			t.Error("ambiguous sensor")
 		}
 	})
+}
+
+func TestMotionInterval(t *testing.T) {
+	for _, tc := range []struct {
+		packet   []byte
+		interval string
+	}{
+		{HeadTrackingStart(), "409c0000"},
+		{HeadTrackingStop(), "00000000"},
+	} {
+		want := "04000400170000001000100008a102420b081010021a0501" + tc.interval
+		if hex.EncodeToString(tc.packet) != want {
+			t.Fatalf("unexpected motion request: %x", tc.packet)
+		}
+	}
 }

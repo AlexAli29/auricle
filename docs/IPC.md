@@ -34,7 +34,7 @@ Fetch `get_settings` separately on each connection.
 | `state` | FullState on connection and when a new snapshot differs |
 | `settings` | Settings after a successful preference update |
 | `error` | Asynchronous connection failure with `message` and the affected `address`. Older daemons omit the address. |
-| `head` | Motion only. Includes `address`, per-device `seq`, shared `sensor_seq`, six raw `axes`, hex `raw`, `yaw_rate`, `interval_ms`, `queue_ms`, `pitch`, `roll`, `yaw`, `still` and `calibrated`. Only trust signed yaw on fresh calibrated samples. The sensor can stream independently of the toggle. |
+| `head` | Motion only. Includes `address`, per-device `seq`, shared `sensor_seq`, six raw `axes`, hex `raw`, `yaw_rate`, `interval_ms`, `queue_ms`, `pitch`, `roll`, `yaw`, `still`, `calibration` and `calibrated`. Only trust signed yaw on fresh calibrated samples. The sensor can stream independently of the toggle. |
 | `heart_rate` | Private to the socket owning a workout. Includes `address`, `bpm`, `quality` and host Unix `timestamp_ms`. No BPM in shared state. |
 
 ## Methods
@@ -61,7 +61,7 @@ device's Bluetooth address from the current snapshot.
 | `set_balance` | address, balance integer −100 through +100 | AudioControls |
 | `set_head_tracking` | address, enabled boolean | Requested `enabled` value. Firmware may ignore the command. |
 | `set_spatial_audio` | spatial patch below | SpatialState |
-| `spatial_calibrate` | address, action (start, left, center) | Object with `action` |
+| `spatial_calibrate` | address, action (guided, start, left, center) | Object with `action` |
 | `spatial_test` | kind (left, right, demo, ab) | Object with `kind` |
 | `set_heart_rate` | address, enabled boolean | Requested `enabled` value. Start and stop on the same socket. |
 | `get_diagnostics` | none | Object with `checks` array of id, title, status (ok, warn, fail) and detail |
@@ -102,7 +102,7 @@ identifies the service build independently of the desktop version.
 
 ```json
 {
-  "daemon_version": "2.2.1",
+  "daemon_version": "2.2.2",
   "bluetooth_powered": true,
   "devices": [{
     "address": "AA:BB:CC:DD:EE:FF",
@@ -208,6 +208,13 @@ are supplied they must agree.
 {"id":7,"method":"set_spatial_audio","params":{"enabled":false}}
 ```
 
+To use the guided flow, send one `spatial_calibrate` request with
+`{"address":"AA:BB:CC:DD:EE:FF","action":"guided"}` when
+`state.spatial.calibration` is `ready`. The display can follow
+`waiting`, `ready`, `turn`, `return`, `calibrated` in state snapshots
+without subscribing to high-rate head events. The three manual actions
+remain available. A calibrated user can send `center` to recenter.
+
 Use an actual connected address. With an address selected, enabling
 requires its unique BlueZ output. Tracked additionally requires AAP.
 Face forward for start, turn left for left and return forward for center.
@@ -218,6 +225,12 @@ express intent. `active` reports a running graph. `tracking` indicates
 fresh calibrated input at snapshot time. Missing or stale tracking leaves
 the stage fixed. `available` reports prerequisites and optional `reason`
 and `fix` describe problems. A running graph exposes `sink` named
-`auricle_spatial`. Select it explicitly for application playback.
+`auricle_spatial`. The UI requests `auto_route:true` on mode selection.
+IPC clients can omit the option for manual routing. It persists for patches
+on the same active device and clears on Off or device change. The daemon
+uses pactl only to switch from the selected Bluetooth output. It leaves
+other defaults and explicit per-app routes alone. `default_output` reports
+a confirmed system default during automatic routing, independent of whether
+a particular app is playing. Manual output changes take precedence.
 See [spatial audio](auricle-v2/SPATIAL_AUDIO.md) for routing, calibration
 and measurement limits.

@@ -110,6 +110,7 @@ type Fusion struct {
 	// demonstrates a left turn and its inverse. Never persist this sign.
 	polarity    float64
 	calibrating bool
+	guided      bool
 	leftTurn    float64
 	excursion   float64
 	elapsed     float64
@@ -146,12 +147,13 @@ func (f *Fusion) Recenter() {
 // long enough for the drift compensator to pull the displayed yaw to zero.
 func (f *Fusion) Calibrate(action string) error {
 	switch action {
-	case "start":
+	case "start", "guided":
 		if !f.haveRef {
 			return errors.New("no valid gravity reference")
 		}
 		f.polarity, f.leftTurn, f.excursion, f.elapsed = 0, 0, 0, 0
 		f.calibrating = true
+		f.guided = action == "guided"
 		f.Recenter()
 	case "left":
 		if !f.calibrating || f.leftTurn != 0 || math.Abs(f.excursion) < 15 || math.Abs(f.excursion) > 135 {
@@ -166,14 +168,54 @@ func (f *Fusion) Calibrate(action string) error {
 			if f.leftTurn == 0 || f.leftTurn*f.excursion >= 0 || math.Abs(f.leftTurn+f.excursion) > math.Abs(f.leftTurn)*0.5 {
 				return errors.New("return to the original position before centering")
 			}
-			f.polarity = math.Copysign(1, f.leftTurn)
-			f.calibrating = false
+			f.finishCalibration()
+			return nil
 		}
 		f.Recenter()
 	default:
-		return errors.New("expected start, left or center")
+		return errors.New("expected guided, start, left or center")
 	}
 	return nil
+}
+
+// Calibration is the next instruction for an explicit, hands-free round trip.
+// Only the wearer can tell us that the first turn will be to the left.
+func (f *Fusion) Calibration() string {
+	switch {
+	case !f.haveRef:
+		return "waiting"
+	case f.calibrating && f.leftTurn == 0:
+		return "turn"
+	case f.calibrating:
+		return "return"
+	case f.polarity != 0:
+		return "calibrated"
+	default:
+		return "ready"
+	}
+}
+
+func (f *Fusion) advanceGuide() {
+	if !f.calibrating || !f.guided || !f.haveRef || f.stillFor < .16 {
+		return
+	}
+	if f.leftTurn == 0 {
+		if turn := math.Abs(f.excursion); turn >= 22 && turn <= 115 {
+			f.leftTurn, f.excursion = f.excursion, 0
+		}
+		return
+	}
+	// Require an actual inverse turn and a short hold near the starting point.
+	if math.Abs(f.leftTurn+f.excursion) <= math.Min(12, math.Abs(f.leftTurn)*.3) {
+		f.finishCalibration()
+	}
+}
+
+func (f *Fusion) finishCalibration() {
+	f.polarity = math.Copysign(1, f.leftTurn)
+	f.calibrating = false
+	f.yaw, f.stillFor = 0, 0
+	f.setReference(f.gravity)
 }
 
 // Update folds in one sample, taking the turn rate from the configured
@@ -243,6 +285,7 @@ func (f *Fusion) UpdateRate(axes [6]int16, yawRate int16, dt float64) Orientatio
 	}
 	f.yaw = wrap180(f.yaw)
 
+	f.advanceGuide()
 	pitch, roll := f.tilt(f.gravity)
 	yaw := f.yaw
 	if f.polarity != 0 {

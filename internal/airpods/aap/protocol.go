@@ -8,7 +8,7 @@ package aap
 
 import (
 	"bytes"
-	"encoding/hex"
+	"encoding/binary"
 	"fmt"
 	"time"
 	"unicode"
@@ -393,14 +393,8 @@ func frame(opcode uint16, payload []byte) []byte {
 //
 //	04 00 04 00 17 00 | 00 00 10 00 | <len u16le> | <body>
 //
-// The body's field 8 selects a sensor feature. The value documented by
-// librepods (14) is REFUSED by AirPods Pro 3 firmware — it answers with a
-// status message instead of streaming. Feature 16 is accepted and produces
-// a ~25 Hz stream; found by sweeping ids against that status reply.
-const (
-	headTrackingFeature = 16
-	headTrackingRate    = "01409c0000" // opaque config from the request
-)
+// Motion reports and subscriptions use service 16 on Pro 3.
+const motionIntervalUS = 40_000
 
 // HeadSample is one head-tracking reading: six raw signed sensor counts.
 //
@@ -417,6 +411,7 @@ const (
 // relationships that were actually measured are named.
 type HeadSample struct {
 	Sequence   uint64
+	SensorNS   uint64 // accessory clock, not Unix time
 	ReceivedAt time.Time
 	yawRate    int16
 	Axes       [6]int16
@@ -445,12 +440,18 @@ func (s HeadSample) Roll() int16 { return s.Axes[5] }
 
 // HeadTrackingStart asks the accessory to begin streaming sensor data.
 func HeadTrackingStart() []byte {
-	return SensorFeatureStart(headTrackingFeature)
+	return SensorFeatureStart(motionService)
 }
 
 // SensorFeatureStart requests a sensor stream by feature number.
 func SensorFeatureStart(feature uint64) []byte {
-	cfg, _ := hex.DecodeString(headTrackingRate)
+	return sensorInterval(feature, motionIntervalUS)
+}
+
+// A zero interval on the same motion service stops Pro 3 reports.
+func sensorInterval(feature uint64, interval uint32) []byte {
+	cfg := []byte{1, 0, 0, 0, 0}
+	binary.LittleEndian.PutUint32(cfg[1:], interval)
 	inner := protoVarint(1, feature)
 	inner = append(inner, protoVarint(2, 2)...)
 	inner = append(inner, protoBytes(3, cfg)...)
@@ -459,8 +460,12 @@ func SensorFeatureStart(feature uint64) []byte {
 	return headFrame(body)
 }
 
-// HeadTrackingStop ends the stream.
+// HeadTrackingStop ends the Pro 3 motion subscription.
 func HeadTrackingStop() []byte {
+	return sensorInterval(motionService, 0)
+}
+
+func legacyHeadTrackingStop() []byte {
 	inner := protoVarint(1, 78)
 	inner = append(inner, protoVarint(2, 2)...)
 	inner = append(inner, protoBytes(3, make([]byte, 5))...)

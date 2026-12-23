@@ -25,6 +25,7 @@ type Client struct {
 
 	writeMu     sync.Mutex
 	lastRefresh atomic.Int64 // unix ms of the last accepted RequestRefresh
+	motion      bool         // protected by writeMu
 }
 
 // Dial opens the L2CAP control channel to the device (which must already be
@@ -161,6 +162,15 @@ func (c *Client) Run(ctx context.Context) error {
 	defer c.file.Close()
 
 	stop := context.AfterFunc(ctx, func() {
+		// Do not let a blocked writer delay cancellation.
+		if c.pro3 && c.writeMu.TryLock() {
+			if c.motion {
+				if err := c.writeLocked(HeadTrackingStop(), 100*time.Millisecond); err != nil {
+					c.log.Debug("stopping motion on disconnect", "err", err)
+				}
+			}
+			c.writeMu.Unlock()
+		}
 		// Unblocks the pending read.
 		c.file.Close()
 	})
@@ -280,22 +290,22 @@ func (c *Client) SetBoolSetting(identifier byte, enabled bool) error {
 	return c.send(SetBoolSetting(identifier, enabled))
 }
 
-// SetHeadTracking is very likely inert, and is kept only because sending it
-// is harmless and its absence would be a silent behaviour change if a future
-// firmware does honour it.
-//
-// Measured on AirPods Pro 3 (see docs/PROTOCOL.md): the stream arrives at full
-// rate on a fresh session before any request is sent, this request changes
-// nothing measurable, and five different stop formulations all failed to end
-// it. Callers must not assume the stream follows this call in either
-// direction -- treat the sensor as always on and gate on your own state
-// instead.
-// Streaming costs accessory battery, so it is opt-in.
+// SetHeadTracking requests motion. Only fresh reports confirm a stream.
+// Pro 3 can keep streaming across control-channel reconnects.
 func (c *Client) SetHeadTracking(enabled bool) error {
+	packet := HeadTrackingStop()
 	if enabled {
-		return c.send(HeadTrackingStart())
+		packet = HeadTrackingStart()
+	} else if !c.pro3 {
+		packet = legacyHeadTrackingStop()
 	}
-	return c.send(HeadTrackingStop())
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	if err := c.writeLocked(packet, 5*time.Second); err != nil {
+		return err
+	}
+	c.motion = enabled
+	return nil
 }
 
 // SetHeartRate configures the interval of the advertised optical service.
@@ -340,7 +350,13 @@ func (c *Client) RequestRefresh() error {
 func (c *Client) send(pkt []byte) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
-	c.file.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	return c.writeLocked(pkt, 5*time.Second)
+}
+
+func (c *Client) writeLocked(pkt []byte, timeout time.Duration) error {
+	if err := c.file.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
+		return err
+	}
 	if _, err := c.file.Write(pkt); err != nil {
 		return fmt.Errorf("writing AAP frame: %w", err)
 	}

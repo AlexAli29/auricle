@@ -125,3 +125,59 @@ func TestTwoHourTrackingReplay(t *testing.T) {
 		}
 	}
 }
+
+func TestGuidedCalibration(t *testing.T) {
+	for _, sign := range []int16{-1, 1} {
+		f := headtrack.New(1, 0)
+		rest := sample(restingGravity, [3]int16{})
+		run := func(n int, rate int16) headtrack.Orientation {
+			var pose headtrack.Orientation
+			for range n {
+				pose = f.UpdateRate(rest, sign*rate, .04)
+			}
+			return pose
+		}
+		if f.Calibration() != "waiting" || f.Calibrate("guided") == nil {
+			t.Fatal("no gravity reference yet")
+		}
+		run(4, 0)
+		if f.Calibration() != "ready" || f.Calibrate("guided") != nil {
+			t.Fatal("expected guided calibration")
+		}
+		run(10, 20)
+		run(5, 250)
+		run(7, 0)
+		if f.Calibration() != "turn" {
+			t.Fatal("accepted a small movement")
+		}
+		run(18, 250)
+		run(7, 0)
+		if f.Calibration() != "return" {
+			t.Fatal("left hold was not recognized")
+		}
+		run(12, -250)
+		if run(8, 0).Calibrated {
+			t.Fatal("accepted partial return")
+		}
+		run(11, -250)
+		if !run(8, 0).Calibrated || f.Calibration() != "calibrated" {
+			t.Fatal("did not complete")
+		}
+		if y := run(25, 235).Yaw; math.Abs(y-45) > 2 {
+			t.Fatalf("wrong sign or scale: %v", y)
+		}
+		if f.Calibrate("guided") != nil || run(765, 0).Calibrated || f.Calibration() != "ready" {
+			t.Fatal("unfinished guide must expire")
+		}
+		if f.Calibrate("guided") != nil {
+			t.Fatal("cannot restart")
+		}
+		run(22, 250)
+		run(5, 0)
+		f.UpdateRate(rest, 0, .21)
+		run(22, -250)
+		if run(5, 0).Calibrated || f.Calibration() != "ready" {
+			t.Fatal("accepted a turn from a previous session")
+		}
+	}
+}

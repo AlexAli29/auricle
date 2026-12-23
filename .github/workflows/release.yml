@@ -50,21 +50,23 @@ jobs:
           body: |
             Auricle is an unofficial Linux app. It is independent of Apple.
 
-            ## What's new in 2.2.1
+            ## What's new in 2.2.2
 
-            - Adaptive mode on AirPods Pro 3 now handles temporary Off reports.
-            - Both earbuds keep their own battery reading even at equal charge.
-            - Controls show the last reported state while a change is pending.
-              If the earbuds don't confirm it, a message explains what happened.
-            - The Off listening mode appears only when the earbuds explicitly allow it.
-            - Omarchy plugin 1.0.1 includes the new mode layout and feedback.
+            - Fixed missing head motion reports on AirPods Pro 3. Brief Bluetooth
+              delivery delays no longer reset calibration when the sensor data is continuous.
+            - To calibrate, face the screen and press **Calibrate** once.
+              Turn left about 45°, pause, then face forward again.
+            - If the selected AirPods are your default output, Auricle can
+              route playback through Spatial Audio automatically. Turning it
+              off restores the previous output unless you selected another one.
+            - Omarchy plugin 1.0.2 adds guided calibration and output status.
 
-            Tested with a physical pair of AirPods Pro 3 on Omarchy and with
-            simulated device reports for unavailable modes and timeouts.
+            We tested the motion stream, calibration and PipeWire steering
+            on one pair of AirPods Pro 3. Head tracking remains experimental.
 
             ## Upgrading
 
-            Update the desktop app and daemon together for the Pro 3 fixes.
+            Update the desktop app and daemon together to 2.2.2.
             After upgrading, run `systemctl --user daemon-reload` followed by
             `systemctl --user restart auricled auricle-agent` and reopen Auricle.
             For the Omarchy widget, run `./install.sh update` inside a fresh
@@ -114,6 +116,7 @@ jobs:
             ## Spatial audio
 
             Optional spatial playback needs PipeWire, WirePlumber,
-            libmysofa and a local SOFA profile. Select the Auricle
-            virtual sink in the player. Calibrate after each reconnection
-            before using head tracking. Sensor support is experimental.
+            libmysofa and a local SOFA profile. For automatic output selection
+            use PipeWire Pulse and `pactl`. If your player uses a separate output,
+            select **Auricle Spatial Audio** there. Use **Fixed** without calibration.
+            For **Head tracked**, recalibrate after reconnecting.

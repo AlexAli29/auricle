@@ -494,7 +494,7 @@ class DevicePage(Gtk.Box):
                     error.get("message", "Could not change Spatial Audio"))
 
         self._client.call("set_spatial_audio",
-                          {"address": self._address, "enabled": active}, done)
+                          {"address": self._address, "enabled": active, "auto_route": active}, done)
         return False
 
     def update_spatial(self, spatial: dict | None, capabilities: dict | None = None) -> None:
@@ -523,6 +523,8 @@ class DevicePage(Gtk.Box):
             # Intent and reality disagree: say so instead of showing a switch
             # that claims to be on while nothing is being spatialised.
             hint = "Starting…"
+        elif spatial.get("active") and not spatial.get("default_output"):
+            hint = "Select Auricle Spatial Audio in sound settings."
         self._spatial_hint.set_text(hint)
         self._spatial_hint.set_visible(bool(hint))
 

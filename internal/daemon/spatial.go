@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/AlexAli29/auricle/internal/airpods/aap"
@@ -26,6 +25,7 @@ func parseSpatial(raw json.RawMessage, current spatial.Options) (spatial.Options
 		Layout    string          `json:"layout"`
 		Intensity *int            `json:"intensity"`
 		EQ        json.RawMessage `json:"eq"`
+		AutoRoute *bool           `json:"auto_route"`
 	}
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return current, err
@@ -42,11 +42,22 @@ func parseSpatial(raw json.RawMessage, current spatial.Options) (spatial.Options
 		} else if current.Mode == "off" {
 			current.Mode = "fixed"
 		}
-	} else if p.Intensity == nil && p.EQ == nil && p.Layout == "" && p.HRTF == "" {
+	} else if p.Intensity == nil && p.EQ == nil && p.Layout == "" && p.HRTF == "" && p.AutoRoute == nil {
 		return current, errors.New("no spatial setting supplied")
 	}
 	if p.Address != "" {
+		if !strings.EqualFold(current.Address, p.Address) {
+			current.AutoRoute = false
+		}
 		current.Address = strings.ToUpper(p.Address)
+	}
+	if p.AutoRoute != nil {
+		current.AutoRoute = *p.AutoRoute
+	}
+	if current.Mode == "off" {
+		current.AutoRoute = false
+	} else if current.AutoRoute && current.Address == "" {
+		return current, errors.New("automatic routing requires a selected device")
 	}
 	if p.HRTF != "" {
 		current.HRTF = p.HRTF
@@ -78,10 +89,12 @@ func parseSpatial(raw json.RawMessage, current spatial.Options) (spatial.Options
 }
 
 func (d *Daemon) registerSpatial(s *ipc.Server) {
-	var updates sync.Mutex
 	s.Handle("set_spatial_audio", func(ctx context.Context, params json.RawMessage) (any, *ipc.Error) {
-		updates.Lock()
-		defer updates.Unlock()
+		d.spatialMu.Lock()
+		defer d.spatialMu.Unlock()
+		if ctx.Err() != nil {
+			return nil, &ipc.Error{Code: ipc.CodeInternal, Message: ctx.Err().Error()}
+		}
 		old := d.spatial.Status()
 		opts, err := parseSpatial(params, old.Options)
 		if err != nil {
@@ -102,26 +115,26 @@ func (d *Daemon) registerSpatial(s *ipc.Server) {
 			}
 		}
 		if err := d.spatial.Configure(ctx, opts); err != nil {
+			if old.Mode == "tracked" && !d.spatial.Active() {
+				d.requestMotion(old.Address, false)
+			}
 			d.broadcastState()
 			return nil, &ipc.Error{Code: ipc.CodeInternal, Message: err.Error()}
 		}
-		// This firmware may stream without a request. A failed write never
-		// counts as proof of tracking: the graph stays fixed until calibration.
-		request := func(addr string, on bool) {
-			if client, ierr := d.aapClientFor(addr); ierr == nil {
-				if err := client.SetHeadTracking(on); err != nil {
-					d.log.Debug("sensor request failed", "err", err)
-				}
+		if old.Mode == "tracked" && (opts.Mode != "tracked" || old.Address != opts.Address) {
+			d.requestMotion(old.Address, false)
+		}
+		if opts.Mode == "tracked" {
+			d.mu.Lock()
+			rt := d.devices[opts.Address]
+			stale := rt == nil || time.Since(rt.headAt) >= spatial.Idle
+			d.mu.Unlock()
+			if old.Mode != "tracked" || opts.Address != old.Address || !old.Active || stale {
+				d.requestMotion(opts.Address, true)
 			}
 		}
-		if old.Mode == "tracked" && (opts.Mode != "tracked" || old.Address != opts.Address) {
-			request(old.Address, false)
-		}
-		if opts.Mode == "tracked" && (old.Mode != "tracked" || opts.Address != old.Address || !old.Active) {
-			request(opts.Address, true)
-		}
 		d.broadcastState()
-		return d.spatial.Status(), nil
+		return d.spatialStatus(), nil
 	})
 
 	s.Handle("spatial_test", func(ctx context.Context, params json.RawMessage) (any, *ipc.Error) {
@@ -155,6 +168,8 @@ func (d *Daemon) registerSpatial(s *ipc.Server) {
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, &ipc.Error{Code: ipc.CodeBadRequest, Message: err.Error()}
 		}
+		d.spatialMu.Lock()
+		defer d.spatialMu.Unlock()
 		key := strings.ToUpper(p.Address)
 		state := d.spatial.Status()
 		if !state.Active || state.Mode != "tracked" || key != state.Address {
@@ -162,7 +177,7 @@ func (d *Daemon) registerSpatial(s *ipc.Server) {
 		}
 		d.mu.Lock()
 		rt := d.devices[key]
-		if rt == nil || rt.fusion == nil || time.Since(rt.headAt) > spatial.Idle {
+		if rt == nil || rt.fusion == nil || time.Since(rt.headAt) >= spatial.Idle {
 			d.mu.Unlock()
 			return nil, &ipc.Error{Code: ipc.CodeDeviceNotConnected, Message: "no fresh head sample"}
 		}
@@ -175,8 +190,48 @@ func (d *Daemon) registerSpatial(s *ipc.Server) {
 	})
 }
 
-// updateHeadLocked consumes d.mu. Use monotonic arrival intervals, never the
-// age of the last IPC broadcast or a guessed rate derived from tilt axes.
+// A successful write alone does not mean tracking is active. Only fresh
+// calibrated observations can move the stage.
+func (d *Daemon) requestMotion(key string, enabled bool) {
+	if client, ierr := d.aapClientFor(key); ierr == nil {
+		if err := client.SetHeadTracking(enabled); err != nil {
+			d.log.Warn("motion request failed", "enabled", enabled, "err", err)
+		}
+	}
+	if !enabled {
+		d.mu.Lock()
+		if rt := d.devices[key]; rt != nil {
+			invalidateSensors(rt)
+		}
+		d.mu.Unlock()
+	}
+}
+
+// Bluetooth delivers bursts. Integrate the sensor's actual intervals and
+// separately estimate age on the host. Never extend freshness by replaying
+// buffered samples. A clock reset, long stall or real sample gap breaks fusion.
+func (rt *deviceRuntime) sampleInterval(arrived time.Time, stamp uint64) float64 {
+	dt := 40 * time.Millisecond
+	at := arrived
+	if !rt.headAt.IsZero() {
+		dt = arrived.Sub(rt.headAt)
+		if dt < time.Second && stamp != 0 && rt.sensorNS != 0 {
+			if stamp <= rt.sensorNS || stamp-rt.sensorNS > uint64(spatial.Idle) {
+				dt = 0
+			} else {
+				dt = time.Duration(stamp - rt.sensorNS)
+				// Allow slight drift between clocks while draining short bursts.
+				if predicted := rt.headAt.Add(dt + dt/200); predicted.Before(arrived) {
+					at = predicted
+				}
+			}
+		}
+	}
+	rt.headAt, rt.sensorNS = at, stamp
+	return dt.Seconds()
+}
+
+// updateHeadLocked consumes d.mu.
 func (d *Daemon) updateHeadLocked(rt *deviceRuntime, key string, sample [6]int16, raw string, seq uint64, head *aap.HeadSample) {
 	now := head.ReceivedAt
 	if now.IsZero() {
@@ -185,29 +240,87 @@ func (d *Daemon) updateHeadLocked(rt *deviceRuntime, key string, sample [6]int16
 	if rt.fusion == nil {
 		rt.fusion = headtrack.New(1, headtrack.DefaultYawScale)
 	}
-	dt := 0.04
-	if !rt.headAt.IsZero() {
-		dt = now.Sub(rt.headAt).Seconds()
-	}
+	dt := rt.sampleInterval(now, head.SensorNS)
+	now = rt.headAt
 	rate, ok := head.YawRate()
 	var pose headtrack.Orientation
 	if ok {
 		pose = rt.fusion.UpdateRate(sample, rate, dt)
-		rt.headAt = now
 	} else {
-		rt.fusion = nil
-		rt.headAt = time.Time{}
+		invalidateSensors(rt)
+	}
+	calibration := "waiting"
+	if rt.fusion != nil {
+		calibration = rt.fusion.Calibration()
 	}
 	d.mu.Unlock()
 	pose.Calibrated = pose.Calibrated && time.Since(now) < spatial.Idle
 	if pose.Calibrated {
-		d.spatial.PoseFrom(key, pose.Yaw)
+		d.spatial.PoseAt(key, pose.Yaw, now)
 	}
 	d.server.Broadcast("head", map[string]any{
 		"address": key, "seq": seq, "axes": sample, "raw": raw,
 		"pitch": round1(pose.Pitch), "roll": round1(pose.Roll),
 		"yaw": round1(pose.Yaw), "still": pose.Still,
-		"calibrated": pose.Calibrated, "interval_ms": round1(dt * 1000),
+		"calibrated": pose.Calibrated, "calibration": calibration, "interval_ms": round1(dt * 1000),
 		"sensor_seq": head.Sequence, "yaw_rate": rate, "queue_ms": round1(time.Since(now).Seconds() * 1000),
 	})
+}
+
+// Read the low-rate guide from the same device and time bound as calibration.
+func (d *Daemon) spatialStatus() spatial.Status {
+	st := d.spatial.Status()
+	if st.Active && st.Mode == "tracked" {
+		st.Calibration = "waiting"
+		d.mu.Lock()
+		if rt := d.devices[st.Address]; rt != nil && rt.fusion != nil && time.Since(rt.headAt) < spatial.Idle {
+			st.Calibration = rt.fusion.Calibration()
+		}
+		d.mu.Unlock()
+		st.Tracking = st.Tracking && st.Calibration == "calibrated"
+	}
+	return st
+}
+
+// Clients such as the bar do not consume high-rate head events. Publish
+// changes of tracking and default output even when no battery event arrives.
+func (d *Daemon) observeSpatial(ctx context.Context) {
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+	var lastTracking, lastActive bool
+	var stage string
+	var nextCheck time.Time
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if !d.spatial.Enabled() {
+				lastTracking, lastActive = false, false
+				continue
+			}
+			st := d.spatialStatus()
+			if st.Active && st.AutoRoute && d.connectedAudioDevice(st.Address) != nil {
+				// Do not leave system playback routed to a missing device.
+				d.spatialMu.Lock()
+				if current := d.spatial.Status(); current.AutoRoute && current.Address == st.Address && d.connectedAudioDevice(st.Address) != nil {
+					if err := d.spatial.Disable(); err != nil {
+						d.log.Warn("disabling disconnected spatial output", "err", err)
+					}
+				}
+				d.spatialMu.Unlock()
+				d.broadcastState()
+				continue
+			}
+			changed := false
+			if st.AutoRoute && time.Now().After(nextCheck) {
+				changed = d.spatial.RefreshRoute(ctx)
+				nextCheck = time.Now().Add(2 * time.Second)
+			}
+			if changed || stage != st.Calibration || lastTracking != st.Tracking || lastActive != st.Active {
+				d.broadcastState()
+			}
+			stage, lastTracking, lastActive = st.Calibration, st.Tracking, st.Active
+		}
+	}
 }

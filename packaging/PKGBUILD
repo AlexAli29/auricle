@@ -1,6 +1,6 @@
 # Run makepkg in packaging/ inside a local checkout.
 pkgname=auricle
-pkgver=2.2.1
+pkgver=2.2.2
 pkgrel=1
 pkgdesc="Unofficial AirPods controls for Linux, independent of Apple"
 url="https://github.com/AlexAli29/auricle"

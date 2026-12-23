@@ -694,7 +694,13 @@ impl Shell {
                         }
                         if before != self.device()["address"] {
                             self.edit = None;
+                        }
+                        if before != self.device()["address"]
+                            || self.device()["aap_connected"] != true
+                            || self.state["spatial"]["mode"] != "tracked"
+                        {
                             self.pose = Value::Null;
+                            self.pose_time = None;
                         }
                         if self.workout.start != 0
                             && (self.device()["address"] != self.workout.address
@@ -739,7 +745,13 @@ impl Shell {
                                         "Не удалось отправить команду. Проверьте подключение AirPods.",
                                     ).into();
                                 } else {
-                                    self.notice = e.into();
+                                    self.notice = match e {
+                                        "no fresh head sample" | "no valid gravity reference" => self.tr(
+                                            "Waiting for motion. Face the screen and try again.",
+                                            "Ждём данные о движении. Посмотрите на экран и попробуйте снова.",
+                                        ),
+                                        _ => e,
+                                    }.into();
                                 }
                             } else if v.get("result").is_some() {
                                 if let Some(c) = &mut self.change

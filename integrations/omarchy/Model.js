@@ -109,6 +109,17 @@ function sink(nodes, id) {
   return found
 }
 
+function motionHint(spatial) {
+  if (spatial?.tracking) return "trackingActive"
+  switch (spatial?.calibration) {
+  case "waiting": return "motionWaiting"
+  case "ready": return "motionReady"
+  case "turn": return "turnLeft"
+  case "return": return "faceForward"
+  default: return "uncalibrated"
+  }
+}
+
 function matches(pending, d, spatial) {
   if (!pending || !d || d.address !== pending.address) return false
   const p = pending.params
@@ -119,6 +130,9 @@ function matches(pending, d, spatial) {
   case "set_device_setting": return d.aap_connected && d.settings?.[p.key] === (p.enabled ? "on" : "off")
   case "set_device_level": return d.aap_connected && d.levels?.[p.key] === p.value
   case "set_audio_profile": return d.audio_profile === p.profile
+  case "spatial_calibrate":
+    return spatial?.mode === "tracked" && spatial.active && address(spatial.address) === d.address &&
+      (p.action === "center" ? spatial.tracking === true : ["turn","return","calibrated"].includes(spatial.calibration))
   case "set_spatial_audio": return spatial?.mode === p.mode && (p.mode === "off" || address(spatial.address) === d.address && spatial.active === true)
   default: return false
   }

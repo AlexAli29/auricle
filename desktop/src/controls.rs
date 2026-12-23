@@ -948,8 +948,10 @@ impl Shell {
             self.tr("Off", "Выкл.")
         } else if s["active"] != true {
             self.tr("Inactive", "Неактивно")
-        } else if s["mode"] == "tracked" {
+        } else if s["mode"] == "tracked" && s["tracking"] == true {
             self.tr("Tracked", "С движением")
+        } else if s["mode"] == "tracked" {
+            self.tr("Calibrate", "Калибровка")
         } else {
             self.tr("Fixed", "Фикс.")
         }
@@ -983,12 +985,67 @@ impl Shell {
                 self.tr(en, ru),
                 s["mode"] == k,
                 "set_spatial_audio",
-                json!({"enabled":k!="off","mode":k}),
+                json!({"enabled":k!="off","mode":k, "auto_route":k!="off"}),
                 cx,
             );
         }
         choices.render(&mut self.motion, p, cx).my(px(5.))
     }
+    fn calibration_guide(&self, stage: &str, p: Palette, cx: &Context<Self>) -> Div {
+        let (hint, action) = match stage {
+            "ready" => (
+                self.tr(
+                    "Face the screen and start calibration.",
+                    "Смотрите прямо на экран и начните калибровку.",
+                ),
+                Some(("guided", self.tr("Calibrate", "Калибровать"))),
+            ),
+            "turn" => (
+                self.tr(
+                    "Turn left about 45° and pause.",
+                    "Поверните голову влево на 45° и замрите на секунду.",
+                ),
+                None,
+            ),
+            "return" => (
+                self.tr(
+                    "Face the screen again and pause.",
+                    "Снова посмотрите на экран и замрите на секунду.",
+                ),
+                None,
+            ),
+            "calibrated" => (
+                self.tr("Head tracking active", "Отслеживание головы работает"),
+                Some(("center", self.tr("Recenter", "В центр"))),
+            ),
+            _ => (
+                self.tr(
+                    "Waiting for motion. Keep both earbuds in.",
+                    "Ждём данные о движении. Наденьте оба наушника.",
+                ),
+                Some(("retry", self.tr("Retry", "Повторить"))),
+            ),
+        };
+        let mut group = col().items_center().gap(px(6.)).child(p.description(hint));
+        if let Some((key, label)) = action {
+            let (method, params) = if key == "retry" {
+                ("set_spatial_audio", json!({"mode":"tracked"}))
+            } else {
+                ("spatial_calibrate", json!({"action":key}))
+            };
+            group = group.child(Self::action(
+                key,
+                label,
+                key == "guided",
+                method,
+                params,
+                p,
+                cx,
+            ));
+        }
+        group
+    }
+
     pub fn spatial(&mut self, p: Palette, cx: &Context<Self>) -> Div {
         let s = &self.state["spatial"];
         let mut page = col()
@@ -1015,13 +1072,15 @@ impl Shell {
         let owner = s["address"].is_string() && s["address"] == self.device()["address"];
         let tracked = s["mode"] == "tracked" && (owner || self.opts.simulated());
         let simulated = tracked && self.opts.simulated() && !self.opts.replaying();
-        let fresh = tracked
+        let receiving = tracked
+            && self.pose["address"] == self.device()["address"]
+            && self.pose["queue_ms"].as_f64().unwrap_or(0.) < 160.
             && self
                 .pose_time
-                .is_some_and(|time| time.elapsed() < Duration::from_millis(160))
-            && self.pose["calibrated"] == true;
+                .is_some_and(|time| time.elapsed() < Duration::from_millis(160));
+        let fresh = receiving && self.pose["calibrated"] == true;
         // Ensure the timeout can settle back to Fixed even when packets stop.
-        self.motion.active |= fresh;
+        self.motion.active |= receiving;
         let angle = |k: &str| {
             if fresh {
                 self.pose[k].as_f64().unwrap_or_default() as f32
@@ -1047,7 +1106,15 @@ impl Shell {
             .child(field(-yaw, pitch, roll, p, channels))
             .child(self.spatial_modes(p, cx));
         let s = &self.state["spatial"];
-        if tracked {
+        if tracked && s["active"] == true && !self.opts.simulated() && s["calibration"].is_string()
+        {
+            let stage = if receiving {
+                self.pose["calibration"].as_str().unwrap_or("waiting")
+            } else {
+                "waiting"
+            };
+            page = page.child(self.calibration_guide(stage, p, cx));
+        } else if tracked {
             let status = if fresh || simulated {
                 format!("Yaw {yaw:.0}°    Pitch {pitch:.0}°    Roll {roll:.0}°")
             } else {
@@ -1157,10 +1224,17 @@ impl Shell {
             page = page.child(group);
         }
         if s["active"] == true && !self.opts.simulated() {
-            page = page.child(p.description(self.tr(
-                "Select Auricle Spatial Audio as your app’s output.",
-                "Выберите выход Auricle Spatial Audio в вашем проигрывателе.",
-            )));
+            page = page.child(p.description(if s["default_output"] == true {
+                self.tr(
+                    "System output · Auricle Spatial Audio",
+                    "Выход системы · Auricle Spatial Audio",
+                )
+            } else {
+                self.tr(
+                    "Select Auricle Spatial Audio in sound settings.",
+                    "В настройках звука выберите выход Auricle Spatial Audio.",
+                )
+            }));
             if s.get("mode").is_some() && owner {
                 let mut tests = row().gap(px(6.)).flex_wrap();
                 for (k, en, ru) in [

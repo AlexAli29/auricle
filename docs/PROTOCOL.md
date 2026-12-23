@@ -184,32 +184,26 @@ within a few hundred milliseconds of the accessory having them.
 
 ## Head tracking — working (opcode 0x0017)
 
-Head tracking **does** work on AirPods Pro 3, but not with the documented
-request. Frames on this opcode wrap a protobuf-shaped body:
+On a paired AirPods Pro 3 session, opcode 0x0017 wraps a protobuf-shaped
+body. The outer field 2 can vary across sessions. A motion report needs
+field 2 equal to 1 or 3, an inner service ID of 16 in field 7 and exactly
+58 payload bytes. This exception is local to motion. A field 9 status
+reply carries no observation.
 
 ```
 04 00 04 00 17 00 | 00 00 10 00 | <len u16le> | <body>
+field1=<sequence> field2=1 field7={ field1=16, field3=<58 bytes> }
 ```
 
-`body.field8.field1` selects a sensor feature. The value published by
-librepods (**14**, validated there on AirPods Pro 2) is *refused* by Pro 3
-firmware — it answers with a status message and streams nothing:
+In a December 2026 check, 89 consecutive reports in 3.6 seconds used
+field 2 = 1. The old field 2 = 3 check discarded all 89. On a repeat
+session the corrected parser accepted 160 of 160 motion reports.
 
-```
-04 00 04 00 17 00 | 00 00 10 00 | 09 00 | 08 92 04 10 03 4a 02 08 0e
-                                          field1=530 field2=3 field9={field1=14}
-```
-
-That reply is what made the feature findable without an Apple device: it is
-a *structured refusal*, so sweeping feature ids and watching the status
-gives a search signal. **Feature 16 is accepted** and produces a steady
-~25 Hz stream of 81-byte frames (451 frames in 18 s, measured).
-
-A stream frame nests the requested feature id and a 58-byte sensor blob:
-
-```
-field1=2037 field2=3 field7={ field1=16, field3=<58 bytes> }
-```
+The sequence is a varint shared with other sensors. For report version 1,
+bytes 1–8 of the inner payload give the accessory timestamp in nanoseconds,
+little-endian. Consecutive samples advanced by about 39.81 ms even when
+Bluetooth delivered them in bursts. The historical frame offsets below
+refer to the original capture with a two-byte sequence.
 
 Six int16 axes sit at **frame offset 61** (blob offset 38), little-endian.
 They were located by measuring which int16 fields change *smoothly* between
@@ -368,54 +362,21 @@ them.
 Sending the start packet costs battery on the accessory, so it is not
 enabled by default.
 
-### Spatial audio still needs a renderer
+### Motion subscription on Pro 3
 
-Head tracking is only half of it. Spatial audio is rendered by the *source*:
-the host convolves the stream with head-related transfer functions steered
-by live orientation — which is why an iPhone greys the control out when
-nothing is playing. Delivering it on Linux means a real-time binaural
-renderer as a PipeWire filter node with all output routed through it. That
-remains a substantial project; the difference is that its prerequisite is
-now solved and verified.
+The August 2026 observation that some sessions stream before a start
+request still holds. A control-channel reconnect can preserve a running
+subscription. In December, one fresh session was silent until the start
+request, then produced about 25 reports per second. Sending the legacy
+stop for service 78 left 52 reports in the next 2.1 seconds.
 
-## What is deliberately NOT implemented (yet)
-- Audio-session "hijack" (smart routing, opcodes 0x10/0x11) for stealing
-  playback from another connected host.
-- Head tracking (0x0017), heart rate, hearing-aid features, EQ/accommodation
-  frames.
+Use field 8 with service 16 and the five-byte config `01` followed by
+a little-endian interval in microseconds. A 40,000 µs interval starts
+reports. Sending zero with the same service and the leading `01` intact
+left one in-flight report in 2.1 seconds. Restarting yielded 53 reports
+in 2.1 seconds. This was tested on one pair. Other models retain their
+previous stop command. Always check for fresh samples before calibration.
 
-### Correction: the sensor stream is not under our control
-
-Measured 2026-08-03, and it contradicts what this document previously claimed
-about enabling head tracking.
-
-Observations, all on AirPods Pro 3 with a fresh daemon and a fresh AAP session:
-
-* **Frames arrive before any request is sent.** A fresh session with no `0x17`
-  request produced 50 frames in 2 seconds — the full ~25 Hz stream. Nothing in
-  the daemon enables it at connect.
-* **The start request changes nothing measurable.** Rate and payload shape are
-  identical before and after it.
-* **Nothing stops it.** Five stop formulations were tried: the original
-  (`field1=126`, inner `field1=78`), the same with the feature number in place
-  of 78, start's shape with the rate config zeroed, and start's shape with the
-  mode field set to 1 and to 0. Every one left the stream running at full rate.
-* **A feature sweep is therefore meaningless.** Every selector from 1 to 40
-  "worked", returning identical 81-byte payloads — because none of them starts
-  or stops anything; the stream was already running throughout.
-
-So the earlier claim that head tracking is *enabled* by feature 16 while the
-documented 14 is *refused* is not supported. The stream appears either
-unconditional once a session exists, or latched in the accessory from some
-earlier state and not clearable by any request we can construct. Both readings
-mean the same thing in practice: **this selector does not control the sensor,
-and `SetHeadTracking` is very likely inert in both directions.**
-
-What is still solid: the frame format, the accelerometer axes (3–5), the
-turn-rate field at offset 49, and the ~0.19 deg/s per count scale. Those were
-measured from the data itself and do not depend on how the stream is started.
-
-Consequence for finding other sensors (heart rate on this model): probing by
-feature number cannot work while the selector is inert. A different mechanism
-has to be found first — most likely a separate opcode, or a session the
-accessory requires before it will expose anything beyond this stream.
+[Spatial audio](auricle-v2/SPATIAL_AUDIO.md) describes calibration,
+timing and the PipeWire renderer. Auricle does not take over playback
+from another Bluetooth host.

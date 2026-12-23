@@ -113,7 +113,7 @@ func parseSensor(pkt []byte) (*Event, error) {
 		}
 		return nil, nil
 	}
-	if outer.integers[2] != 3 || len(outer.blobs[7]) == 0 {
+	if len(outer.blobs[7]) == 0 {
 		return nil, nil
 	}
 	command, err := parseFields(outer.blobs[7])
@@ -123,17 +123,22 @@ func parseSensor(pkt []byte) (*Event, error) {
 	p := command.blobs[3]
 	switch service := command.integers[1]; service {
 	case motionService:
-		if len(p) != 58 {
+		// Pro 3 reports field 2 = 1 after a subscription on a fresh
+		// channel. Earlier captures have 3. Neither is a service ID.
+		if (outer.integers[2] != 1 && outer.integers[2] != 3) || len(p) != 58 {
 			return nil, nil
 		}
 		s := HeadSample{Raw: clone(pkt), Sequence: outer.integers[1], yawRate: int16(binary.LittleEndian.Uint16(p[26:]))}
+		if p[0] == 1 {
+			s.SensorNS = binary.LittleEndian.Uint64(p[1:9])
+		}
 		for i := range s.Axes {
 			s.Axes[i] = int16(binary.LittleEndian.Uint16(p[38+i*2:]))
 		}
 		return &Event{Head: &s}, nil
 	case HeartRateV1, HeartRateV2:
 		// Warm-up frames can have a plausible BPM with an invalid tail.
-		if len(p) != 18 || !bytes.Equal(p[15:], []byte{0x10, 0, 0}) || p[1] == 0 || p[1] == 255 {
+		if outer.integers[2] != 3 || len(p) != 18 || !bytes.Equal(p[15:], []byte{0x10, 0, 0}) || p[1] == 0 || p[1] == 255 {
 			return nil, nil
 		}
 		return &Event{Heart: &HeartSample{Service: byte(service), BPM: p[1], Confidence: p[2], Counter: p[3]}}, nil

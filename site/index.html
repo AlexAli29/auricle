@@ -57,7 +57,7 @@
     <div class="field"></div>
     <div class="wrap intro">
       <div class="lead">
-        <a href="#download" class="version"><i></i><span data-en="Version">Версия</span> <span class="number">2.2.1</span><svg><use href="#next"/></svg></a>
+        <a href="#download" class="version"><i></i><span data-en="Version">Версия</span> <span class="number">2.2.2</span><svg><use href="#next"/></svg></a>
         <h1>AirPods<br><span data-en="on Linux.">на Linux.</span></h1>
         <p data-en="Check battery levels, switch noise control modes and tune spatial audio. All from your Linux desktop.">Следите за зарядом, управляйте шумоподавлением и настраивайте пространственный звук.</p>
         <div class="cta">
@@ -99,7 +99,7 @@
         <h2 data-en="Your sound, your way.">Звук под вашим контролем.</h2>
         <div id="feature-picks">
           <button data-screen="pods" aria-pressed="true"><svg><use href="#battery"/></svg><span><strong data-en="Battery and noise control">Заряд и шумоподавление</strong><small data-en="See the charge of each earbud and case. Switch between listening modes with a click.">Проверяйте заряд каждого наушника и кейса. Меняйте режим прослушивания одним нажатием.</small></span></button>
-          <button data-screen="spatial" aria-pressed="false"><svg><use href="#audio"/></svg><span><strong data-en="Spatial audio">Пространственный звук</strong><small data-en="Set up virtual speakers in PipeWire. Try experimental head tracking on supported models.">Настройте виртуальные колонки в PipeWire. На совместимых моделях можно попробовать отслеживание движений головы.</small></span></button>
+          <button data-screen="spatial" aria-pressed="false"><svg><use href="#audio"/></svg><span><strong data-en="Spatial audio">Пространственный звук</strong><small data-en="Select Fixed for spatial audio. On supported models, follow the prompts to calibrate head tracking.">Выберите «Фикс.» для объёмного звука. На совместимых моделях можно настроить отслеживание головы по подсказкам.</small></span></button>
           <button data-screen="profiles" aria-pressed="false"><svg><use href="#layers"/></svg><span><strong data-en="App profiles">Профили приложений</strong><small data-en="Use noise cancellation for music and transparency for calls. The desktop agent can switch profiles for you.">Включите шумоподавление для музыки и прозрачность для звонков. Агент переключит профиль автоматически.</small></span></button>
           <button data-screen="tune" aria-pressed="false"><svg><use href="#tune"/></svg><span><strong data-en="Auto-pause and settings">Автопауза и настройки</strong><small data-en="Pause playback when you take out a bud. Pick when to resume and which alerts to receive.">Снимите наушник, чтобы поставить музыку на паузу. Выберите, когда продолжить воспроизведение и о чём вас уведомлять.</small></span></button>
         </div>
@@ -188,7 +188,7 @@ omarchy plugin remove io.github.alexali29.auricle</pre>
   </section>
   <section id="download" class="downloads">
     <div class="wrap section">
-      <p class="eyebrow">Auricle <span class="number">2.2.1</span></p>
+      <p class="eyebrow">Auricle <span class="number">2.2.2</span></p>
       <div class="download-head">
         <h2 data-en="Download for Linux.">Скачать для Linux.</h2>
         <div class="segment" role="group" aria-label="CPU">
@@ -211,6 +211,7 @@ omarchy plugin remove io.github.alexali29.auricle</pre>
     <div class="faqs">
       <details><summary data-en="What do I need to run Auricle?">Что нужно для работы Auricle?</summary><p data-en="The desktop app requires a Vulkan driver, BlueZ, D-Bus and systemd user services. Full packages include the GTK client and the background services. DEB packages need GTK 4.14 or newer. Optional spatial audio requires PipeWire, WirePlumber, libmysofa and a SOFA profile.">Для приложения нужны драйвер Vulkan, BlueZ, D-Bus и пользовательские службы systemd. Полные пакеты включают службы и клиент GTK. Для DEB нужен GTK 4.14 или новее. Для пространственного звука дополнительно нужны PipeWire, WirePlumber, libmysofa и профиль SOFA.</p></details>
       <details><summary data-en="How do I connect my AirPods?">Как подключить AirPods?</summary><p data-en="Pair your AirPods in the Bluetooth settings of your desktop. Install a full package and start the services using the instructions above. Open Auricle 2 and select the paired device.">Создайте пару в настройках Bluetooth вашего рабочего стола. Установите полный пакет и запустите службы по инструкции выше. Откройте Auricle 2 и выберите устройство.</p></details>
+      <details><summary data-en="How do I turn on spatial audio?">Как включить пространственный звук?</summary><p data-en="Choose your AirPods as the system output. Open Spatial in Auricle 2 and select Fixed. With PipeWire Pulse and pactl, Auricle switches the output automatically. Otherwise, select Auricle Spatial Audio in sound settings. For experimental head tracking, choose Head tracked, face the screen and press Calibrate. Turn left about 45°, pause, then face forward again.">Выберите AirPods в настройках звука. В Auricle 2 откройте «Аудио» и нажмите «Фикс.». Если установлены PipeWire Pulse и pactl, Auricle переключит выход автоматически. Иначе выберите Auricle Spatial Audio в настройках звука. Для экспериментального отслеживания головы выберите «С движением». Глядя на экран, нажмите «Калибровать». Поверните голову влево на 45°, задержитесь на секунду и вернитесь в исходное положение.</p></details>
       <details><summary data-en="Which package should I choose?">Какой пакет выбрать?</summary><p data-en="For a first install, choose the full package for your distribution. AppImage runs the desktop client if you already have the auricled service installed.">Для первой установки выберите полный пакет своего дистрибутива. AppImage подойдёт, если служба auricled уже установлена и нужен только графический клиент.</p></details>
       <details><summary data-en="Where is my data stored?">Где хранятся данные?</summary><p data-en="Settings and optional battery history are stored locally in your Linux user account. Auricle does not require a cloud account.">Настройки и необязательная история заряда хранятся локально в вашей учётной записи Linux. Облачный аккаунт не нужен.</p></details>
     </div>

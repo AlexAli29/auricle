@@ -49,7 +49,8 @@ type Daemon struct {
 	// spatial owns the binaural renderer: provisioning, the PipeWire filter
 	// graph, and steering it from head pose. Constructing it is free, so the
 	// daemon always has one even where the feature cannot run.
-	spatial *spatial.Controller
+	spatial   *spatial.Controller
+	spatialMu sync.Mutex // serialize graph changes and motion subscriptions
 	// batteries remembers last-known levels across restarts, so a shut
 	// case (which reports nothing) still shows its last reading.
 	batteries *batteryStore
@@ -138,10 +139,9 @@ type deviceRuntime struct {
 	// fusion turns raw sensor counts into a head pose. One per device
 	// because the reference posture it captures is specific to how this
 	// accessory currently sits in the wearer's ears.
-	fusion *headtrack.Fusion
-	// headAt timestamps the previous sample, since the fusion filter
-	// integrates turn rate and so needs the real interval, not a nominal one.
-	headAt time.Time
+	fusion   *headtrack.Fusion
+	headAt   time.Time // estimated sample time on the host's monotonic clock
+	sensorNS uint64    // previous timestamp on the accessory clock
 
 	// burstActive/burstUntil drive the post-change refresh burst
 	// (see scheduleRefreshBurst).
@@ -234,7 +234,17 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}
 
 	go d.effectLoop(ctx)
-	go d.deviceLoop(ctx)
+	devicesDone := make(chan struct{})
+	go func() {
+		defer close(devicesDone)
+		d.deviceLoop(ctx)
+	}()
+	// Let the device loop restore a borrowed output before the process exits.
+	defer func() {
+		cancel()
+		<-devicesDone
+	}()
+	go d.observeSpatial(ctx)
 
 	// Persist remembered levels periodically and once on the way out, so
 	// they survive a reboot without writing on every single update.
@@ -290,6 +300,8 @@ func (d *Daemon) deviceLoop(ctx context.Context) {
 	// The renderer owns a child process and a virtual sink; both must go when
 	// the daemon does, or the user is left with a phantom output device.
 	defer func() {
+		d.spatialMu.Lock()
+		defer d.spatialMu.Unlock()
 		if err := d.spatial.Close(); err != nil {
 			d.log.Debug("closing spatial renderer", "err", err)
 		}
@@ -490,6 +502,15 @@ func (d *Daemon) runAAPSession(ctx context.Context, key string, pro3 bool) {
 
 		runErr := make(chan error, 1)
 		go func() { runErr <- client.Run(session) }()
+		// A new AAP connection can have an empty subscription even if
+		// PipeWire is still rendering the same tracked device.
+		d.spatialMu.Lock()
+		if st := d.spatial.Status(); session.Err() == nil && st.Active && st.Mode == "tracked" && st.Address == key {
+			if err := client.SetHeadTracking(true); err != nil {
+				d.log.Warn("resuming motion", "err", err)
+			}
+		}
+		d.spatialMu.Unlock()
 		for ev := range client.Events() {
 			backoff = 2 * time.Second
 			d.handleAAPEvent(key, client, ev)
@@ -986,7 +1007,7 @@ func (d *Daemon) fullState() ipc.FullState {
 	// Gathered before taking the lock: Status may probe PATH and the
 	// filesystem for the renderer's prerequisites, and that must not happen
 	// while the daemon's main lock is held.
-	st := d.spatial.Status()
+	st := d.spatialStatus()
 	var active []ipc.Introduction
 	var powered *bool
 	if d.bt != nil {
@@ -1070,6 +1091,7 @@ func (d *Daemon) broadcastState() {
 func invalidateSensors(rt *deviceRuntime) {
 	rt.fusion = nil
 	rt.headAt = time.Time{}
+	rt.sensorNS = 0
 }
 
 // waitForTrayHost polls the session bus until a StatusNotifier host is

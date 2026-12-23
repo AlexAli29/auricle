@@ -22,16 +22,18 @@ import (
 // with nothing steering it, or a virtual sink lingering after the feature was
 // switched off.
 type Controller struct {
-	mu            sync.Mutex
-	op            sync.Mutex
-	step          sync.Mutex
-	preview       sync.Mutex
-	cancelPreview context.CancelFunc
-	opts          Options
-	profiles      []string
-	timer         *time.Timer
-	target        float64
-	bank          string
+	mu             sync.Mutex
+	op             sync.Mutex
+	step           sync.Mutex
+	preview        sync.Mutex
+	cancelPreview  context.CancelFunc
+	opts           Options
+	profiles       []string
+	timer          *time.Timer
+	target         float64
+	bank           string
+	previousOutput string // owned by op, never touched by the sensor loop
+	defaultOutput  bool
 
 	log     *slog.Logger
 	runner  *Runner
@@ -121,6 +123,7 @@ type Options struct {
 	HRTF      string `json:"hrtf"`
 	Intensity int    `json:"intensity"`
 	EQ        [3]int `json:"eq"`
+	AutoRoute bool   `json:"auto_route,omitempty"`
 }
 
 // Speakers returns the matching input slots from build-graph.py. Slot 4 is
@@ -197,6 +200,11 @@ func (c *Controller) Configure(ctx context.Context, opts Options) error {
 			c.scheduleLocked(0)
 		}
 		c.mu.Unlock()
+		if opts.AutoRoute && !current.AutoRoute {
+			c.routePlayback(ctx, opts.Output)
+		} else if !opts.AutoRoute && current.AutoRoute {
+			c.releaseRoute()
+		}
 		return nil
 	}
 
@@ -207,12 +215,19 @@ func (c *Controller) Configure(ctx context.Context, opts Options) error {
 	if err != nil && c.Active() {
 		return err
 	}
+	// Rebuilding an EQ or a layout must not reclaim an output that
+	// the listener changed manually while the renderer was running.
+	route := opts.AutoRoute && (!current.AutoRoute || !c.Active() ||
+		current.Output != opts.Output || c.previousOutput != "")
 	c.teardown()
 	c.mu.Lock()
 	c.enabled, c.opts, c.unavail, c.prereqAt = true, opts, nil, time.Time{}
 	c.mu.Unlock()
 	if err == nil {
 		err = c.start(ctx, paths, opts)
+	}
+	if err == nil && route {
+		c.routePlayback(ctx, opts.Output)
 	}
 	if err != nil {
 		c.mu.Lock()
@@ -282,6 +297,7 @@ func (c *Controller) Disable() error {
 }
 
 func (c *Controller) disable(opts Options) {
+	opts.AutoRoute = false
 	c.mu.Lock()
 	c.enabled, c.opts, c.unavail = false, opts, nil
 	c.mu.Unlock()
@@ -290,6 +306,7 @@ func (c *Controller) disable(opts Options) {
 }
 
 func (c *Controller) teardown() {
+	c.releaseRoute()
 	c.mu.Lock()
 	steerer, runner := c.steerer, c.runner
 	c.steerer, c.runner = nil, nil
@@ -323,12 +340,20 @@ func (c *Controller) Pose(yaw float64) { c.PoseFrom("", yaw) }
 // PoseFrom coalesces updates on the control path. No PipeWire write or
 // process teardown runs on the Bluetooth reader goroutine.
 func (c *Controller) PoseFrom(address string, yaw float64) {
+	c.PoseAt(address, yaw, time.Now())
+}
+
+// PoseAt expires a delayed sample relative to capture, not delivery.
+func (c *Controller) PoseAt(address string, yaw float64, at time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if age := time.Since(at); age < 0 || age >= Idle || at.Before(c.lastPose) {
+		return
+	}
 	if !c.enabled || c.unavail != nil || c.steerer == nil || c.opts.Mode != "tracked" || address != c.opts.Address || math.IsNaN(yaw) || math.IsInf(yaw, 0) {
 		return
 	}
-	c.lastPose = time.Now()
+	c.lastPose = at
 	c.target = wrap180(yaw)
 	c.scheduleLocked(0)
 }
@@ -419,14 +444,16 @@ func (c *Controller) Recentre() {
 // Status describes the feature for the UI and diagnostics.
 type Status struct {
 	Options
-	Profiles  []string `json:"profiles"`
-	Tracking  bool     `json:"tracking"`
-	Enabled   bool     `json:"enabled"`
-	Active    bool     `json:"active"`
-	Available bool     `json:"available"`
-	Sink      string   `json:"sink,omitempty"`
-	Reason    string   `json:"reason,omitempty"`
-	Fix       string   `json:"fix,omitempty"`
+	Calibration   string   `json:"calibration,omitempty"`
+	DefaultOutput bool     `json:"default_output"`
+	Profiles      []string `json:"profiles"`
+	Tracking      bool     `json:"tracking"`
+	Enabled       bool     `json:"enabled"`
+	Active        bool     `json:"active"`
+	Available     bool     `json:"available"`
+	Sink          string   `json:"sink,omitempty"`
+	Reason        string   `json:"reason,omitempty"`
+	Fix           string   `json:"fix,omitempty"`
 }
 
 // Status reports the current state, including why the feature is unavailable
@@ -436,6 +463,7 @@ func (c *Controller) Status() Status {
 	c.mu.Lock()
 	s := Status{Options: c.opts, Enabled: c.enabled, Profiles: append([]string{}, c.profiles...)}
 	s.Active = c.activeLocked()
+	s.DefaultOutput = s.Active && c.defaultOutput
 	// Runtime failures can be retried, including with another profile.
 	s.Available = c.prereqErr == nil
 	s.Tracking = s.Active && c.opts.Mode == "tracked" && time.Since(c.lastPose) < Idle

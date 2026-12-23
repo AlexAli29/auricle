@@ -10,12 +10,13 @@
 
 Run `make studio` from the repository root to preview the 3D pairing animation without hardware. Use ↑/↓ to change models, Space to pause, ←/→ to step through the turn, F for case or color, S for Smart Case, Enter to connect in the simulator and R to restart. Ctrl+7 opens the event controls. Linux handles Bluetooth pairing. Auricle can display the waiting phase when BlueZ reports the transport before the pair is complete.
 
-## Auricle 2.2.1
+## Auricle 2.2.2
 
-This patch fixes Adaptive mode on AirPods Pro 3 and keeps the left and
-right battery readings separate even when they match. Listening controls
-wait for the earphones to confirm a change. Off appears only when the
-connected device explicitly allows it.
+This release fixes missing motion data on AirPods Pro 3. Guided calibration
+now takes one click and a left turn followed by a return to center.
+Auricle uses timestamps from the earbuds to keep short Bluetooth delays
+from resetting calibration. Update the daemon and desktop app together.
+For the same controls in the Omarchy bar, update the plugin to 1.0.2.
 
 The native Rust client uses GPUI on Linux. It shares the per-user Go daemon
 and existing settings with the GTK client. Experimental features include
@@ -23,6 +24,14 @@ head tracking and a private AirPods Pro 3 workout channel. Physical pulse
 acquisition still needs verification. See
 [verification status](docs/auricle-v2/STATUS.md) and
 [device capabilities](docs/auricle-v2/DEVICE_CAPABILITIES.md).
+
+### Spatial audio
+
+1. Connect your AirPods and choose them as the system output. In **Spatial**, select **Fixed**. Auricle switches the default to **Auricle Spatial Audio** when possible. If an app has its own output setting, select the same output there.
+2. For optional **Head tracked** mode, face the screen and press **Calibrate** once. Turn left about 45°, pause, then face forward and pause. Wait for **Head tracking active**. Use **Recenter** to reset the listening direction.
+3. **Off** restores the original AirPods output if Auricle selected the spatial output and you haven't changed it since.
+
+The [setup and tests](docs/auricle-v2/SPATIAL_AUDIO.md) explain the PipeWire requirements, hearing the difference with A/B and when to recalibrate.
 
 ### Omarchy
 

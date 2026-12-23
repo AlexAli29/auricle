@@ -102,6 +102,7 @@ test('limit untrusted data and keep local profiles address-specific', () => {
   assert.ok(model.supported('2.1.0'));
   assert.ok(model.supported('2.2.0'));
   assert.ok(model.supported('2.2.1'));
+  assert.ok(model.supported('2.2.2'));
   assert.ok(!model.supported('0.1.0'));
   assert.ok(!model.supported('3.0.0'));
   assert.equal(model.devices({devices:Array(65).fill(live)}),null);
@@ -119,4 +120,20 @@ test('limit untrusted data and keep local profiles address-specific', () => {
 test('English and Russian labels stay in sync', () => {
   const keys = lang => Object.keys(require(path.join(directory,'i18n',lang+'.json'))).sort();
   assert.deepEqual(keys('ru'), keys('en'));
+});
+
+test('motion guide follows the selected device and waits for confirmed tracking', () => {
+  const request = {method:'spatial_calibrate',address,params:{action:'guided'}};
+  const s = {mode:'tracked',active:true,tracking:false,address,calibration:'ready'};
+  assert.equal(model.motionHint(s),'motionReady');
+  assert.equal(model.matches(request,live,s),false);
+  s.calibration = 'turn';
+  assert.equal(model.matches(request,live,s),true);
+  assert.equal(model.matches(request,live,{...s,address:other}),false);
+  assert.equal(model.motionHint(s),'turnLeft');
+  assert.equal(model.motionHint({...s,calibration:'return'}),'faceForward');
+  request.params.action='center';
+  assert.equal(model.matches(request,live,s),false);
+  assert.equal(model.motionHint({...s,calibration:'waiting'}),'motionWaiting');
+  assert.equal(model.matches(request,live,{...s,tracking:true}),true);
 });

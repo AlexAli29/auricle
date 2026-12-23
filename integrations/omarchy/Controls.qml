@@ -23,6 +23,7 @@ Item {
   readonly property var spatial: api?.spatial
   readonly property bool spatialHere: !!spatial?.available && (!spatial.enabled && !spatial.active ||
     Model.address(spatial.address) === device?.address)
+  readonly property string guide: spatial?.mode === "tracked" && spatial.active ? (spatial.calibration || "") : ""
   readonly property string status: !online ? api?.status || "offline" : !device ? "empty"
     : device.connecting ? "connecting" : !connected ? "disconnected" : !control ? "limited" : "connected"
   property bool expanded: false
@@ -266,12 +267,26 @@ Item {
         current: root.spatial?.mode || "off"
         waiting: root.modePending("set_spatial_audio")
         busy: !!root.pending
-        onPicked: choice => root.submit("set_spatial_audio", {mode:choice})
+        onPicked: choice => root.submit("set_spatial_audio", {mode:choice, auto_route:choice !== "off"})
       }
       Copy {
         visible: spatialModes.visible && !!root.spatial?.active
         font.pixelSize: root.fonts.bodySmall
-        text: root.t(root.spatial?.mode === "tracked" && !root.spatial?.tracking ? "uncalibrated" : "route")
+        text: root.t(root.spatial?.default_output ? "routed" : "route")
+      }
+      Copy {
+        visible: spatialModes.visible && root.spatial?.mode === "tracked" && !!root.spatial?.active
+        font.pixelSize: root.fonts.bodySmall
+        text: root.t(Model.motionHint(root.spatial))
+      }
+      Action {
+        visible: spatialModes.visible && root.control && ["ready","waiting","calibrated"].includes(root.guide)
+        enabled: !root.pending
+        text: root.t(root.guide === "waiting" ? "retryMotion" : root.guide === "ready" ? "calibrate" : "recenter")
+        onClicked: {
+          if (root.guide === "waiting") root.submit("set_spatial_audio", {mode:"tracked"})
+          else root.submit("spatial_calibrate", {action:root.guide === "ready" ? "guided" : "center"})
+        }
       }
       Setting { key: "adaptive_volume" }
       PanelSeparator { visible: root.connected }

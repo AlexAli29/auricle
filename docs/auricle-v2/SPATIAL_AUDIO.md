@@ -1,10 +1,16 @@
 # Spatial audio
 
+## Using the renderer
+
+- Choose the connected AirPods as your system output. Select **Spatial → Fixed**. Auricle can switch the default through PipeWire's PulseAudio compatibility service when `pactl` is installed. Otherwise select **Auricle Spatial Audio** manually. Check the player's own output if it bypasses the system default.
+- For **Head tracked**, look ahead and press **Calibrate**. Turn left about 45°, hold for a second, then look ahead and pause. The controller recognizes both holds. Use **Recenter** while facing the new forward direction. A session or ear change requires another calibration.
+- Use **A/B** to compare two test cues. **Demo** checks the live processing path. Neither test changes a player's output selection.
+
 ## M13 · Session calibration
 
-**Simulator verified.** The existing [captures](../PROTOCOL.md#a-turn-rate-field-does-exist-at-offset-49) include opposite yaw signs in different sessions. They establish correlation with movement, not which bud produced the data. No physical sign measurement was made during this change. Motion payload offset 26 LE (absolute offset 49 in the original capture only) supplies angular velocity, estimated at 0.193°/s per count. The six accelerometer and auxiliary axes are not a yaw fallback. Angular velocity is integrated using monotonic packet arrival times because an accessory timestamp has not been established.
+**Pro 3 and simulator checks.** The existing [captures](../PROTOCOL.md#a-turn-rate-field-does-exist-at-offset-49) include opposite yaw signs in different sessions. They establish correlation with movement, not which bud produced the data. Motion payload offset 26 LE (absolute offset 49 in the original capture only) supplies angular velocity, estimated at 0.193°/s per count. The six accelerometer and auxiliary axes are not a yaw fallback. Version 1 uses the accessory clock to integrate yaw. For reports without a timestamp Auricle falls back to monotonic arrival time. A live Bluetooth delivery delay of 273 ms occurred between samples spaced 39.81 ms apart. The controller accounts for buffered time when deciding whether a pose is fresh.
 
-A deliberate 30–90° left turn and return must produce two opposed integrals, with residual at most half the first excursion. Calibration expires after 30 s if unfinished. A gap above 160 ms or an implausible rate invalidates the sign. The accelerometer basis follows measured sensitivity to pitch on axes 3/4 and roll on axis 5. A 40 ms gravity low-pass rejects impacts outside 0.75–1.25 g. Pitch and roll signs still require physical validation. Yaw bias adapts at rest, followed by exponential recentering after 1.5 s. This is relative tracking.
+A deliberate 30–90° left turn and return must produce two opposed integrals, with residual at most half the first excursion. Calibration expires after 30 s if unfinished. A sensor gap above 160 ms, a clock reset, a host stall of at least a second or an implausible rate invalidates the sign. A short radio delay can mute steering without losing calibration. Guided mode requires a turn of 22–115° and a return within 30% of the excursion, capped at 12°. The accelerometer basis follows measured sensitivity to pitch on axes 3/4 and roll on axis 5. A 40 ms gravity low-pass rejects impacts outside 0.75–1.25 g. Pitch and roll signs still require physical validation. Yaw bias adapts at rest, followed by exponential recentering after 1.5 s. This is relative tracking.
 
 Run `go test -race ./internal/headtrack` and `go test -bench=Fusion -benchmem ./internal/headtrack`. Both simulated signs, missing and malformed intervals, return consistency, pitch, roll, manual and automatic center are covered. The initial benchmark on i7-10750H measured 129.3 ns/op and zero allocations. This excludes transport and rendering.
 
@@ -25,7 +31,7 @@ The generator now calls [libmysofa](https://github.com/hoene/libmysofa) for a lo
 
 ## M15 · Fixed and multichannel
 
-**Integration verified** for graph startup, gain readback and local routing declarations on PipeWire 1.6.12. Stereo uses ±30°. Six-channel PCM uses FL FR FC LFE RL RR with rear speakers at ±110°. Eight-channel PCM adds SL SR at ±90° and moves the rears to ±150°. The stereo output comes from the per-ear filter sum. LFE has its own delayed path. The intensity control crossfades the delayed direct downmix and the processed path in 5% steps. Changing layout or profile recreates the virtual sink. An invalid profile cannot replace an active graph. Switching an application to the virtual sink remains an explicit user choice.
+**Integration verified** for graph startup, gain readback and local routing declarations on PipeWire 1.6.12. Stereo uses ±30°. Six-channel PCM uses FL FR FC LFE RL RR with rear speakers at ±110°. Eight-channel PCM adds SL SR at ±90° and moves the rears to ±150°. The stereo output comes from the per-ear filter sum. LFE has its own delayed path. The intensity control crossfades the delayed direct downmix and the processed path in 5% steps. Changing layout or profile recreates the virtual sink. An invalid profile cannot replace an active graph. Applications following the system default can use automatic routing. Explicit application routes stay under user control.
 
 ## M16 · Tracking and IPC
 
@@ -40,13 +46,13 @@ The generator now calls [libmysofa](https://github.com/hoene/libmysofa) for a lo
 {"id":6,"method":"set_spatial_audio","params":{"enabled":false}}
 ```
 
-Use the actual connected address. Face forward for start, turn left 30–90° for left and return forward for center. A later center resets the neutral direction. If the primary bud, ear placement or link changes, repeat the round trip. Only a fresh `head.calibrated` event provides a signed yaw. `state.spatial.mode` expresses intent, `active` reports a running graph and `tracking` indicates a fresh pose at snapshot time. The daemon never changes global audio settings.
+Use the actual connected address. Face forward for start, turn left 30–90° for left and return forward for center. A later center resets the neutral direction. If the primary bud, ear placement or link changes, repeat the round trip. Only a fresh `head.calibrated` event provides a signed yaw. `state.spatial.mode` expresses intent, `active` reports a running graph and `tracking` indicates a fresh pose at snapshot time. The optional `auto_route` setting is described in the [IPC contract](../IPC.md#spatialstate-and-gtk-compatibility).
 
 ## M17 · Calibration diagnostics and listening tests
 
 **Implemented** and tested with generated PCM, mocked accessory events and local SOFA data. The updated `scripts/head-calibrate.py` discards the countdown backlog using an IPC request barrier. It filters the selected address, checks both turn directions and reads `yaw_rate` and `interval_ms` from the daemon. Its local scale file calibrates the diagnostic integral only. Production uses the measured default scale, explicit polarity calibration and monotonic packet timestamps taken in the socket reader. `sensor_seq` is shared by sensor services. A sequence gap need not mean a lost motion sample. `queue_ms` measures only reader-to-dispatch delay.
 
-When a device address is supplied, `pw-dump` resolves its BlueZ sink and the generated graph sets [WirePlumber routing properties](https://pipewire.pages.freedesktop.org/wireplumber/policies/linking.html) on its own output stream. If the target disappears, the graph waits for that node instead of following the default speakers. A changed Bluetooth node name can require reselecting the mode. No global route is written. Playing a test requires an active graph with a selected output. Each request opens a short [pw-play](https://docs.pipewire.org/page_man_pw-cat_1.html) stream with a five-second timeout.
+When a device address is supplied, `pw-dump` resolves its BlueZ sink and the generated graph sets [WirePlumber routing properties](https://pipewire.pages.freedesktop.org/wireplumber/policies/linking.html) on its own output stream. If the target disappears, the graph waits for that node instead of following the default speakers. A changed Bluetooth node name can require reselecting the mode. The renderer stays pinned to the physical sink even when Auricle is the system default. Playing a test requires an active graph with a selected output. Each request opens a short [pw-play](https://docs.pipewire.org/page_man_pw-cat_1.html) stream with a five-second timeout.
 
 ```json
 {"id":7,"method":"spatial_test","params":{"kind":"left"}}
@@ -80,7 +86,7 @@ Commit `652678c` adds the latency bench and synthetic replay. A temporary Go tes
 
 ## M11 · Three-band software EQ
 
-**Integration verified.** The IPC patch `{"eq":[-4,6,-2]}` on `set_spatial_audio` sets integer gains in dB for 100 Hz, 1 kHz and 8 kHz, each in the range −6 to +6. The snapshot reports `spatial.eq`. The virtual sink applies [PipeWire peaking biquads](https://docs.pipewire.org/page_module_filter_chain.html) with Q=1 after the binaural/direct mix, identically to both channels. The EQ affects applications routed through this sink only. No global volume, route, or Bluetooth setting changes. Positive gains consume headroom and can clip hot inputs.
+**Integration verified.** The IPC patch `{"eq":[-4,6,-2]}` on `set_spatial_audio` sets integer gains in dB for 100 Hz, 1 kHz and 8 kHz, each in the range −6 to +6. The snapshot reports `spatial.eq`. The virtual sink applies [PipeWire peaking biquads](https://docs.pipewire.org/page_module_filter_chain.html) with Q=1 after the binaural/direct mix, identically to both channels. The EQ affects applications routed through this sink only. The EQ does not adjust system volume or Bluetooth settings. Positive gains consume headroom and can clip hot inputs.
 
 The default `[0,0,0]` removes all six filters from the graph. Entering or leaving bypass recreates the virtual sink, so playback may briefly interrupt or need reselecting. Other edits update the current graph in 1 dB steps. While spatial mode is off, the daemon keeps the requested values in memory until enabled.
 
